@@ -142,7 +142,11 @@ open(dst, "w").write(s)
 PY
 }
 cp "$SRC" "$work/plain.rs"
-out="$("$CHK" "$work/plain.rs" 2>&1)"
+# GIT_CEILING_DIRECTORIES = $work's PARENT pins "not in a checkout" to $work itself (git will not
+# climb INTO a ceiling, so naming $work would still let it look above). gate.sh exports
+# TMPDIR=$ROOT/tmp, which is INSIDE the repo, so without the ceiling git discovery climbs out of
+# $work, finds the repo, and this arm tests nothing it claims to (review of #585).
+out="$(GIT_CEILING_DIRECTORIES="$(dirname "$work")" "$CHK" "$work/plain.rs" 2>&1)"
 case "$out" in *"unavailable (not in a git checkout)"*) ok "no repo: says it cannot see" ;;
   *) no "no repo: wanted 'unavailable (not in a git checkout)' — $out" ;; esac
 if G init -q && roomy 2 2 && G add m.rs && G commit -qm a && cp "$SRC" "$g/m.rs" && G commit -qam b; then
