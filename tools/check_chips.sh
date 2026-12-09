@@ -24,6 +24,8 @@
 # measure a section, does not honour a ChipBudget and does not produce anything flashable — those
 # are the `builds` rung (CI) and the publish path (`ota_publish.sh`), and a green run here says
 # nothing about either. The ladder is ships => builds => checks; this is the bottom rung.
+# Nor does it LINT: no `-D warnings`, deliberately, so a lint can never read as "does not compile".
+# Lints on the non-canonical chips are tools/lint_chips.sh's question (#544), not this script's.
 #
 # USAGE:  tools/check_chips.sh [chip ...]      # default: every chip in the manifest
 #
