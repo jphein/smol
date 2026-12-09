@@ -1261,16 +1261,6 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | sed 's/^/        /'; bad "check_tapstone_flash self-test"
   fi
 
-  # #419: the board-fact seam. A constant in targets/*/src/board/*.rs is a STATEMENT ABOUT THE
-  # HARDWARE; one with zero code readers whose name is ALSO declared file-locally elsewhere means
-  # the board says X while the code quietly uses Y, and nothing fails, warns, or compiles
-  # differently. Latent in smol today — the arming event is a routine subtree refresh, which is
-  # exactly why this is a tripwire rather than a fix. This is the FIRST gate arm covering
-  # targets/, and it is text-only (no build, no toolchain), so it belongs in the host arm.
-  #
-  # Runs on the real tree, then its own regression suite. Both, because they fail on different
-  # things: the live run catches an actual refresh that arms the trap, and the suite catches the
-  # checker being weakened so that the live run stops being able to see it.
   # #514: main.rs's not(wifi) entry is `block_on(run(()))` over the WHOLE superloop, and
   # `block_on`'s foreign waker panics at embassy-executor waker.rs:35 the moment any embassy_time
   # Timer is polled under it (the mode.rs:2488 brick). Safe today only because `dep:embassy-time`
@@ -1289,6 +1279,16 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_embassy_time_gate"
   fi
 
+  # #419: the board-fact seam. A constant in targets/*/src/board/*.rs is a STATEMENT ABOUT THE
+  # HARDWARE; one with zero code readers whose name is ALSO declared file-locally elsewhere means
+  # the board says X while the code quietly uses Y, and nothing fails, warns, or compiles
+  # differently. Latent in smol today — the arming event is a routine subtree refresh, which is
+  # exactly why this is a tripwire rather than a fix. This is the FIRST gate arm covering
+  # targets/, and it is text-only (no build, no toolchain), so it belongs in the host arm.
+  #
+  # Runs on the real tree, then its own regression suite. Both, because they fail on different
+  # things: the live run catches an actual refresh that arms the trap, and the suite catches the
+  # checker being weakened so that the live run stops being able to see it.
   step "board-fact seam — declared constants with no readers (#419)"
   if out=$("$ROOT/tools/check_board_consts.py" "$ROOT" 2>&1); then
     printf '%s\n' "$out" | head -1; ok "board consts"
