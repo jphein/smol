@@ -1271,6 +1271,24 @@ if [ "$run_host" = 1 ]; then
   # Runs on the real tree, then its own regression suite. Both, because they fail on different
   # things: the live run catches an actual refresh that arms the trap, and the suite catches the
   # checker being weakened so that the live run stops being able to see it.
+  # #514: main.rs's not(wifi) entry is `block_on(run(()))` over the WHOLE superloop, and
+  # `block_on`'s foreign waker panics at embassy-executor waker.rs:35 the moment any embassy_time
+  # Timer is polled under it (the mode.rs:2488 brick). Safe today only because `dep:embassy-time`
+  # is `wifi`-gated in Cargo.toml — a premise in a different file from the decision. Text only, so
+  # it lives in the host arm. The suite proves the checker can go red (moved to `hw`, made
+  # unconditional, the checker blinded).
+  step "embassy-time stays wifi-gated under main.rs's block_on (#514)"
+  if out=$("$ROOT/tools/check_embassy_time_gate.py" "$ROOT" 2>&1); then
+    printf '%s\n' "$out"; ok "embassy-time gate"
+  else
+    printf '%s\n' "$out"; bad "embassy-time gate"
+  fi
+  if out=$("$ROOT/tools/test_check_embassy_time_gate.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_check_embassy_time_gate"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_embassy_time_gate"
+  fi
+
   step "board-fact seam — declared constants with no readers (#419)"
   if out=$("$ROOT/tools/check_board_consts.py" "$ROOT" 2>&1); then
     printf '%s\n' "$out" | head -1; ok "board consts"

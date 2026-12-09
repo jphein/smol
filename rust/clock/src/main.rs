@@ -688,6 +688,9 @@ async fn main(spawner: Spawner) -> ! {
     run(spawner).await
 }
 
+// #514 CONDITION: `block_on` polls with a foreign waker, so this is safe ONLY while
+// `dep:embassy-time` stays `wifi`-gated in Cargo.toml (no timer queue on this tier). Pinned by
+// tools/check_embassy_time_gate.py; convert this off `block_on` before un-gating embassy-time.
 #[cfg(not(feature = "wifi"))]
 #[main]
 fn main() -> ! {
