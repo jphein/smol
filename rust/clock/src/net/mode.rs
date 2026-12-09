@@ -46,14 +46,14 @@ use esp_hal::{
     // #335 P1.2: SoftwareInterruptControl / TimerGroup are gone from this module —
     // `esp_rtos::start` and the peripherals it consumes moved to `main`.
     rng::Rng,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use embassy_futures::block_on;
 // #397 STEP B2: the bounded announce send. `select` races the send future against a deadline.
 //
-// ⚠️ #503: the deadline is an `esp_hal` INSTANT, deliberately NOT an `embassy_time::Timer`, and
-// this module no longer imports `embassy_time` at all. See `tx_announce_bounded` for the panic
-// that choice avoids — it is not a style preference.
+// ⚠️ #513: the deadline is an `embassy_time::Timer`, which is safe ONLY because
+// `tx_announce_bounded` is `async` and `.await`ed inside the executor task. Never put it back
+// under `block_on` — see that fn for the #503 panic a foreign waker produces.
 use embassy_futures::select::{select, Either};
 use esp_radio::{
     esp_now::{EspNow, EspNowWifiInterface, PeerInfo, BROADCAST_ADDRESS},
@@ -2599,10 +2599,11 @@ fn abandon_tx(waiter: esp_radio::esp_now::SendWaiter<'_>) {
 /// Not tunable per site on purpose: the two announce sites are the same send of the same frame
 /// under the same radio conditions, and two deadlines would be two behaviours to reason about.
 ///
-/// ⚠️ #503: an `esp_hal::time::Duration`, not an `embassy_time::Duration`. The value and meaning
-/// are unchanged; the type is what keeps the deadline off embassy-time's timer queue.
+/// #513: an `embassy_time::Duration` again. #503 made it an `esp_hal` one to keep the deadline off
+/// embassy-time's timer queue while the race sat under `block_on`; the race is now awaited under
+/// the executor's own task waker, so that queue is where it belongs. Value unchanged.
 #[cfg(feature = "espnow")]
-const TX_WAIT: Duration = Duration::from_millis(30);
+const TX_WAIT: embassy_time::Duration = embassy_time::Duration::from_millis(30);
 
 /// #397 STEP B2: set when a send's completion was still outstanding at `TX_WAIT`, i.e. we walked
 /// away from a callback that may still land.
@@ -2676,47 +2677,38 @@ impl RadioManager {
     /// dropped before it's ready to avoid getting wrong status for sendings") — which is exactly
     /// what [`TX_ABANDONED`] exists to surface rather than hide.
     #[cfg(feature = "espnow")]
-    fn tx_announce_bounded(&mut self, frame: &[u8]) -> TxOutcome {
+    async fn tx_announce_bounded(&mut self, frame: &[u8]) -> TxOutcome {
         use portable_atomic::Ordering;
         // Take-and-clear: a taint describes the NEXT reading, once.
         let tainted = TX_ABANDONED.swap(false, Ordering::AcqRel);
         // Bind the address first — `&BROADCAST_ADDRESS` inside the future-building expression
-        // would be a temporary whose lifetime ends before `block_on` consumes the future.
+        // would be a temporary whose lifetime ends before the race below is awaited.
         let dst = BROADCAST_ADDRESS;
         let outcome = {
             let fut = self.esp_now.send_async(&dst, frame);
-            // 🔴 #503 — WHY THIS IS NOT `Timer::after(TX_WAIT)`, which is what it used to be.
+            // 🔴 #503 / #513 — WHY THIS IS AWAITED, AND MUST NEVER GO BACK UNDER `block_on`.
             //
             // `block_on` builds its own waker over a null pointer (embassy-futures
             // `block_on.rs:6`), so the waker it polls with is NOT an Embassy task waker. An
-            // `embassy_time::Timer`, on first poll, hands that waker to embassy-time's timer
+            // `embassy_time::Timer`, on first poll, hands its waker to embassy-time's timer
             // queue, which calls `task_from_waker` — and that PANICS on a foreign waker
             // (embassy-executor `raw/waker.rs:35`), because this tree does not enable
             // embassy-time's `generic-queue` escape hatch (`Cargo.toml`: features = ["log"]).
+            // It was LATENT because `select` polls A first and returns without polling B when A
+            // is already `Ready` (embassy-futures `select.rs:64-67`), so it fired only when
+            // `send_async` was genuinely PENDING — the post-OTA-relay announce, where the fleet
+            // bench killed a crown at `staged+VERIFIED` + one announce.
             //
-            // It was LATENT rather than instant death because `select` polls A first and returns
-            // without polling B when A is already `Ready` (embassy-futures `select.rs:64-67`).
-            // A send that completes on its first poll never polls the timer. So the panic fires
-            // only when `send_async` is genuinely PENDING — a contended radio — which is exactly
-            // the post-OTA-relay announce, and exactly where the fleet bench found it: a crown
-            // died at `staged+VERIFIED` + one announce, reproducibly, on both attempts.
-            //
-            // The fix removes the foreign-waker condition instead of tolerating it: a deadline
-            // polled from `esp_hal::time::Instant` needs no waker, no timer queue and no
-            // executor, so there is nothing left to mismatch. `block_on` re-polls unconditionally
-            // (it ignores wakes), so `Pending` here is a bounded spin — which is precisely what
-            // #397 STEP B2 set out to build, and what the pre-#397 unbounded `waiter.wait()` was
-            // not. `TX_WAIT`'s value, the `Unproven`/`Confirmed`/`Failed` arms and the
-            // `TX_ABANDONED` take-and-clear below are all unchanged.
-            let deadline = Instant::now() + TX_WAIT;
-            let expiry = core::future::poll_fn(move |_cx| {
-                if Instant::now() >= deadline {
-                    core::task::Poll::Ready(())
-                } else {
-                    core::task::Poll::Pending
-                }
-            });
-            block_on(select(fut, expiry))
+            // #503 hotfixed that with an `esp_hal::Instant` poll-loop spun by `block_on`, because
+            // `run_leaf_ota_relay` was still sync. Since #335 STEP T it is `async` and awaited from
+            // `run()` — the task `#[esp_rtos::main]` spawns — so this fn is `async` too and the
+            // race is AWAITED: the `Timer` is polled with a real embassy-executor task waker, and
+            // the panic is unreachable by construction rather than tolerated (all `generic-queue`
+            // would do is make a foreign waker work). The wait now yields instead of spinning.
+            // `TX_WAIT`'s value, the `Unproven`/`Confirmed`/`Failed` arms and the `TX_ABANDONED`
+            // take-and-clear are unchanged, and the loser is still simply dropped with `select`'s
+            // output — safe for the no-`Drop`-impl reason in this fn's doc, whoever drops it.
+            select(fut, embassy_time::Timer::after(TX_WAIT)).await
         };
         match outcome {
             Either::First(Ok(())) => {
@@ -6103,7 +6095,7 @@ impl RadioManager {
                 // #397 STEP B2: bounded. `waiter.wait()` here was an unbounded spin on a
                 // completion that may never come; a timeout is now counted as `otam_to` rather
                 // than silently folded into "not ok" (§3.2(ii)).
-                match self.tx_announce_bounded(&otam[..otam_len]) {
+                match self.tx_announce_bounded(&otam[..otam_len]).await {
                     TxOutcome::Confirmed => otam_ok = otam_ok.saturating_add(1),
                     TxOutcome::Unproven => otam_to = otam_to.saturating_add(1),
                     TxOutcome::Failed => {}
@@ -6184,7 +6176,7 @@ impl RadioManager {
                     let _ = self.esp_now.set_channel(ESP_NOW_FIXED_CHANNEL);
                     otam_tx = otam_tx.saturating_add(1);
                     // #397 STEP B2: bounded — see the wake-phase twin above.
-                    match self.tx_announce_bounded(&otam[..otam_len]) {
+                    match self.tx_announce_bounded(&otam[..otam_len]).await {
                         TxOutcome::Confirmed => otam_ok = otam_ok.saturating_add(1),
                         TxOutcome::Unproven => otam_to = otam_to.saturating_add(1),
                         TxOutcome::Failed => {}
