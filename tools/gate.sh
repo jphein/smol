@@ -1261,6 +1261,24 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | sed 's/^/        /'; bad "check_tapstone_flash self-test"
   fi
 
+  # #514: main.rs's not(wifi) entry is `block_on(run(()))` over the WHOLE superloop, and
+  # `block_on`'s foreign waker panics at embassy-executor waker.rs:35 the moment any embassy_time
+  # Timer is polled under it (the mode.rs:2488 brick). Safe today only because `dep:embassy-time`
+  # is `wifi`-gated in Cargo.toml — a premise in a different file from the decision. Text only, so
+  # it lives in the host arm. The suite proves the checker can go red (moved to `hw`, made
+  # unconditional, the checker blinded).
+  step "embassy-time stays wifi-gated under main.rs's block_on (#514)"
+  if out=$("$ROOT/tools/check_embassy_time_gate.py" "$ROOT" 2>&1); then
+    printf '%s\n' "$out"; ok "embassy-time gate"
+  else
+    printf '%s\n' "$out"; bad "embassy-time gate"
+  fi
+  if out=$("$ROOT/tools/test_check_embassy_time_gate.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_check_embassy_time_gate"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_embassy_time_gate"
+  fi
+
   # #419: the board-fact seam. A constant in targets/*/src/board/*.rs is a STATEMENT ABOUT THE
   # HARDWARE; one with zero code readers whose name is ALSO declared file-locally elsewhere means
   # the board says X while the code quietly uses Y, and nothing fails, warns, or compiles

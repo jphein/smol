@@ -576,6 +576,8 @@ wifi = [
     # superloop). It is NOT retired — `block_on` still drives every radio future through P1.4
     # (23 `self.controller` sites in mode.rs); retiring it is Phase 3 work.
     "dep:embassy-executor",
+    # #514: MUST stay `wifi`-only while main.rs's not(wifi) entry is `block_on(run(()))` — a timer
+    # queue under block_on's foreign waker panics (waker.rs:35). tools/check_embassy_time_gate.py.
     "dep:embassy-time",
     "dep:static_cell",
     "dep:embassy-net",
