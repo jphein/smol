@@ -20,6 +20,7 @@ cat > "$T/stub/ssh" <<'EOF'
 #!/bin/sh
 n=0; while [ $# -gt 1 ]; do case "$1" in -o) shift 2 ;; -n) n=1; shift ;; -*) shift ;; *) shift; break ;; esac; done
 [ "$n" = 1 ] && exec < /dev/null   # like ssh -n: the command reads nothing (the dry-run probe)
+[ "$n" = 1 ] && [ -n "${STUB_PROBE_SLEEP:-}" ] && sleep "$STUB_PROBE_SLEEP"   # a slow probe, to signal into
 if [ -n "${STUB_TRUNC:-}" ] && [ "$n" = 0 ]; then head -c "$STUB_TRUNC" | HOME="$FAKE_HOME" exec sh -c "$1"; fi
 HOME="$FAKE_HOME" exec sh -c "$1"
 EOF
@@ -29,7 +30,8 @@ case "$*" in
   *"-p MainPID --value"*) cat "$HOME/pid" ;;
   *"-p ExecStart"*) f="$HOME/smol-collector/collector.py"; [ -z "${STUB_EXEC_OTHER:-}" ] || f="$HOME/smol-collector/old.py"
                     [ -z "${STUB_EXEC_ARG:-}" ] || f="$HOME/smol-collector/old.py $f"   # collector.py only an argument
-                    echo "ExecStart={ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 $f --status-port 9998 --status-host 127.0.0.1 ; }" ;;
+                    a0=${STUB_EXEC_A0:-/usr/bin/python3}; x=${STUB_EXEC_PATH:-$a0}   # a wrapper; an @-style path
+                    echo "ExecStart={ path=$x ; argv[]=$a0 $f --status-port 9998 --status-host 127.0.0.1 ; }" ;;
   *restart*) [ -z "${STUB_RESTART_FAIL:-}" ] || exit 2
              [ -n "${STUB_KEEP_PID:-}" ] || echo $(( $(cat "$HOME/pid") + 1 )) > "$HOME/pid" ;;
   *) exit 1 ;;
@@ -44,7 +46,7 @@ cat > "$T/stub/ps" <<'EOF'
 #!/bin/sh
 f="$HOME/smol-collector/collector.py"; [ -z "${STUB_PS_OTHER:-}" ] || f="$HOME/smol-collector/old.py"
 [ -z "${STUB_PS_ARG:-}" ] || f="$HOME/smol-collector/old.py $f"   # collector.py only an argument to old.py
-echo "/usr/bin/python3 $f --port 9999 --status-port 9998"
+echo "${STUB_PS_A0:-/usr/bin/python3} $f --port 9999 --status-port 9998"
 EOF
 cat > "$T/stub/md5sum" <<'EOF'
 #!/bin/sh
@@ -119,6 +121,22 @@ fresh; r=$(run STUB_MV_SIG=after)
 fresh; rm "$L/collector.py"; r=$(run STUB_HASH=deadbee)
 b=$(ls -d "$L"/backup-* | head -1); env HOME="$T/home" PATH="$T/stub:$PATH" sh "$b/rollback.sh" > "$T/out" 2>&1
 [ "$r" = 1 ] && [ ! -e "$L/collector.py" ] && grep -qx 1111111 "$L/collector.hash" && ok "rollback from a host with no collector.py removes the new one" || no "rollback (no old file, rc $r)"
+# r4 #1: a python3-looking wrapper, or a path= that differs from argv[0], is not python3 running collector.py
+fresh; r=$(run STUB_EXEC_A0=/opt/bin/python3.wrapper)
+[ "$r" = 2 ] && grep -q "ExecStart does not run" "$T/out" && unchanged && ok "a unit whose program is python3.wrapper is refused (2)" || no "exec wrapper (rc $r)"
+fresh; r=$(run STUB_EXEC_PATH=/usr/bin/other)
+[ "$r" = 2 ] && grep -q "ExecStart runs '/usr/bin/other'" "$T/out" && unchanged && ok "a unit whose path= is not its argv[0] is refused (2)" || no "exec path (rc $r)"
+fresh; r=$(run STUB_PS_A0=/opt/bin/python3.wrapper)
+[ "$r" = 1 ] && grep -q "is not running" "$T/out" && ok "a process whose program is python3.wrapper is NOT VERIFIED (1)" || no "ps wrapper (rc $r)"
+# r4 #3: a symlinked collector.py or a dangling collector.hash link could not be restored: refused
+fresh; mv "$L/collector.py" "$T/home/real.py"; ln -s "$T/home/real.py" "$L/collector.py"; r=$(run)
+[ "$r" = 2 ] && grep -q "not a regular file" "$T/out" && [ -L "$L/collector.py" ] && grep -qx 'OLD = 1' "$T/home/real.py" && ok "a symlinked collector.py is refused (2), the link untouched" || no "symlink py (rc $r)"
+fresh; rm "$L/collector.hash"; ln -s "$T/home/nowhere" "$L/collector.hash"; r=$(run)
+[ "$r" = 2 ] && grep -q "not a regular file" "$T/out" && [ -L "$L/collector.hash" ] && grep -qx 'OLD = 1' "$L/collector.py" && ok "a dangling collector.hash link is refused (2)" || no "dangling hash (rc $r)"
+# r4 #4: a HOME with a shell metacharacter is refused before anything is written
+H2="$T/h\$x"; rm -rf "$H2"; mkdir -p "$H2/smol-collector"; printf 'OLD = 1\n' > "$H2/smol-collector/collector.py"; echo 100 > "$H2/pid"
+r=$(run FAKE_HOME="$H2")
+[ "$r" = 2 ] && grep -q "outside" "$T/out" && grep -qx 'OLD = 1' "$H2/smol-collector/collector.py" && [ -z "$(ls -A "$H2/smol-collector" | grep -v '^collector\.py$')" ] && ok "a HOME holding a \$ is refused (2), nothing written" || no "meta home (rc $r)"
 fresh; r=$(run STUB_RESTART_FAIL=1)
 [ "$r" = 1 ] && grep -q "restart failed" "$T/out" && ! grep -qx 'OLD = 1' "$L/collector.py" && ok "a failed restart AFTER the swap is 1 (swapped), never 2" || no "restart fail (rc $r)"
 fresh; r=$(run STUB_B64_FAIL=1)
@@ -150,6 +168,12 @@ fresh; r=$(run --dry-run)
 [ "$r" = 0 ] && unchanged && grep -q "dry run" "$T/out" && ok "--dry-run changes nothing (0)" || no "dry run (rc $r)"
 
 # local preparation that fails is 2 (nothing sent), never set -e's 1 (r3 #4)
+# r4 #2: a TERM during the preliminary probe is 2 (nothing sent), not bash's 143
+fresh
+env FAKE_HOME="$T/home" PATH="$T/stub:$PATH" COLLECTOR_SSH="$T/stub/ssh" COLLECTOR_HOST=fakehost COLLECTOR_VERIFY_S=2 \
+  STUB_PROBE_SLEEP=2 bash "$T/repo/collector/deploy.sh" > "$T/out" 2>&1 & dp=$!
+sleep 0.7; kill -TERM "$dp"; wait "$dp"; r=$?
+[ "$r" = 2 ] && grep -q "interrupted before anything was sent" "$T/out" && unchanged && ok "a TERM during the preliminary probe is 2, nothing changed" || no "local TERM (rc $r)"
 fresh; r=$(run STUB_MD5_FAIL=1)
 [ "$r" = 2 ] && grep -q "could not hash" "$T/out" && unchanged && ok "a local md5sum that fails is refused (2)" || no "md5 fails (rc $r)"
 fresh; r=$(run GIT_DIR="$T/nope")

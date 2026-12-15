@@ -17,8 +17,9 @@
 # the swap) · 75 another deploy holds the lock. Flow 903f9cf9.
 set -euo pipefail
 # Nothing has been sent until the deploy session starts, so any local failure before it is 2, never set -e's 1
-# (xreview #592 r3 #4). Cleared just before that session.
+# (xreview #592 r3 #4), and so is a signal (r4 #2). Both replaced just before that session.
 trap 'echo "a local step failed before anything was sent: nothing changed" >&2; exit 2' ERR
+trap 'echo "interrupted before anything was sent: nothing changed" >&2; exit 2' HUP INT TERM
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 HOST="${COLLECTOR_HOST:-disks}"
 PORT="${COLLECTOR_STATUS_PORT:-9998}"
@@ -67,17 +68,20 @@ out() { echo "$1" >&2
   if [ "$swapped" = 1 ] || { [ "$renaming" = 1 ] && [ -n "$t" ] && [ ! -e "$t" ]; }; then exit 1; else exit 2; fi; }
 trap 'rm -f "$t"' EXIT
 trap 'out "interrupted"' HUP INT TERM
-# The program must BE this collector.py: argv[0] itself, or argv[1] after a python interpreter. A path that is
-# only an argument to some other script does not count (xreview #592 r3 #1). Words split on blanks, globs off.
+# The program must BE this collector.py: argv[0] itself, or argv[1] after a python3 named by its exact path
+# (xreview #592 r3 #1, r4 #1: no name patterns, so no python3.wrapper). A path that is only an argument to
+# some other script does not count. Words split on blanks, globs off.
 runs_here() {
   set -f; set -- $1; set +f
   case "${1:-}" in
     "$d/collector.py") return 0 ;;
-    python|python3|python3.*|*/python|*/python3|*/python3.*) [ "${2:-}" = "$d/collector.py" ] ;;
+    python3|/usr/bin/python3|/bin/python3|/usr/local/bin/python3|/usr/bin/python3.[0-9]|/usr/bin/python3.[0-9][0-9])
+      [ "${2:-}" = "$d/collector.py" ] ;;
     *) return 1 ;;
   esac
 }
-case "$d" in *[[:space:]]*) out "$d has a blank in it; the command-line checks cannot be exact: nothing changed" ;; esac
+# rollback.sh and the command-line checks need a plain path: no blank, quote, $ or backtick (r4 #4)
+case "$d" in *[!A-Za-z0-9/._-]*) out "$d holds a character outside [A-Za-z0-9/._-]: nothing changed" ;; esac
 cd "$d" || out "no $d"
 exec 9>"$d/.deploy.lock" || out "cannot open the lock"
 flock -n 9 || { echo "another deploy holds $d/.deploy.lock" >&2; exit 75; }
@@ -85,6 +89,14 @@ flock -n 9 || { echo "another deploy holds $d/.deploy.lock" >&2; exit 75; }
 ex=$(systemctl --user show -p ExecStart smol-collector) || out "cannot read smol-collector's ExecStart: nothing changed"
 argv=$(printf '%s\n' "$ex" | sed -n 's/.*argv\[\]=\([^;]*\);.*/\1/p' | head -1)
 runs_here "$argv" || out "smol-collector's ExecStart does not run $d/collector.py: nothing changed"
+# systemd runs path=, not argv[0]: an @ prefix can make them differ (r4 #1)
+xpath=$(printf '%s\n' "$ex" | sed -n 's/.*{ path=\([^ ;]*\) ;.*/\1/p' | head -1)
+a0=$(set -f; set -- $argv; printf '%s' "${1:-}")
+[ -n "$xpath" ] && [ "$xpath" = "$a0" ] || out "smol-collector's ExecStart runs '$xpath' as '$a0': nothing changed"
+# rollback.sh copies regular files back; a symlink or anything else would come back different (r4 #3)
+for f in collector.py collector.hash; do
+  if [ -L "$f" ] || { [ -e "$f" ] && [ ! -f "$f" ]; }; then out "$d/$f is not a regular file: nothing changed"; fi
+done
 t=$(mktemp "$d/.collector.py.XXXXXX") || out "mktemp failed: nothing changed"
 cat > "$t" || out "transfer failed: nothing changed"
 got=$(md5sum < "$t" | cut -d' ' -f1)
@@ -134,6 +146,7 @@ out "NOT VERIFIED within ${verify_s}s: /api/version said '$last', MainPID $pid (
 SH
 B64="$(printf '%s' "$REMOTE" | base64 -w0)" && [ -n "$B64" ] || { echo "could not encode the deploy script: nothing changed" >&2; exit 2; }
 trap - ERR   # from here a failure is the session's: its exit code says what changed
+trap 'echo "STATE UNKNOWN: interrupted during the deploy session; look for a backup-* dir on $HOST" >&2; exit 1' HUP INT TERM
 rc=0
 # Decode first and refuse an empty result: `sh -c ""` exits 0, which would read as a verified deploy (r2 #1).
 timeout $((VERIFY_S + 60)) "${SSH[@]}" "$HOST" \
