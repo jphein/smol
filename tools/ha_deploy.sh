@@ -303,15 +303,21 @@ asset_fields() { # $1 manifest entry -> sets REPO_P / LIVE_P / RELOAD_A in the c
 assets_live_md5() { # -> "<md5>  <live path>" for those that EXIST live (absent = no line)
   local -a lp=(); local e
   for e in "${ASSETS[@]}"; do asset_fields "$e"; lp+=("$LIVE_P"); done
-  # One round trip for all of them. ABSENCE is decided on the remote side, by `[ -e ]`: an absent path is
-  # skipped and simply produces no line, which is precisely the MISSING signal. Every other outcome must
-  # be a hash, so ANY nonzero exit is "could not check" (2): ssh's own failure (255), no md5sum (127), a
-  # path that exists but cannot be read (md5sum 1, mapped to 3). Before, a blanket `|| true` turned an
-  # unreachable VM into "every asset MISSING", i.e. verified drift (xreview #591 r2 #1, r3 #1).
+  # One round trip for all of them. ABSENCE is decided on the remote side: an absent path produces no
+  # line, which is precisely the MISSING signal. Every other outcome must be a hash, so ANY nonzero exit
+  # is "could not check" (2): ssh's own failure (255), no md5sum (127), an unreadable file (md5sum 1,
+  # mapped to 3). Before, a blanket `|| true` turned an unreachable VM into "every asset MISSING", i.e.
+  # verified drift (xreview #591 r2 #1, r3 #1).
+  # `[ -e ]` alone is not absence: it is also false under a directory the ssh user cannot search. So for a
+  # path that is not there, walk up to the nearest ancestor `-d` can see; only if THAT is searchable could
+  # we have seen the next component, and the path is truly absent. Otherwise exit 3 (r4 #1). An
+  # untraversable directory higher up makes `-d` false below it, so the walk stops AT it and fails `-x`.
   # stdin is /dev/null for the same reason as rsh.
   local cmd="for p in" x out rc=0
   for x in "${lp[@]}"; do cmd="$cmd $(q "$x")"; done
-  cmd="$cmd; do [ -e \"\$p\" ] || continue; md5sum \"\$p\" || exit 3; done"
+  cmd="$cmd; do if [ -e \"\$p\" ]; then md5sum \"\$p\" || exit 3; continue; fi"
+  cmd="$cmd; d=\"\${p%/*}\"; while [ -n \"\$d\" ] && [ ! -d \"\$d\" ]; do d=\"\${d%/*}\"; done"
+  cmd="$cmd; [ -z \"\$d\" ] || [ -x \"\$d\" ] || exit 3; done"
   out="$(ssh "${SSH_OPTS[@]}" "$HA_SSH" "$cmd" < /dev/null)" || rc=$?
   [ "$rc" -eq 0 ] || return 2
   printf '%s\n' "$out"

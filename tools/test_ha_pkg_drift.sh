@@ -15,7 +15,7 @@ base="${RUNNER_TEMP:-${TMPDIR:-$HOME/.cache}}"; mkdir -p "$base"
 live="$(mktemp -d -p "$base" ha-pkg-drift.XXXXXX)"; live2=""; stub=""
 # no `set -e` here, so a failed mktemp would leave $live empty and reset() would aim rm/cp at "/" (xreview #576 r1 #3)
 [ -n "$live" ] && [ -d "$live" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }
-jl=""; trap 'rm -rf "$live" "$live.out" "$live.err"; [ -n "$jl" ] && rm -rf -- "$jl"; [ -n "${sshstub:-}" ] && rm -rf -- "$sshstub"; [ -n "${gen:-}" ] && rm -rf -- "$gen"; [ -n "${repo2:-}" ] && rm -rf -- "$repo2"; [ -n "${sshdown:-}" ] && rm -rf -- "$sshdown"; [ -n "$live2" ] && rm -rf "$live2"; [ -n "$stub" ] && rm -rf "$stub"' EXIT
+jl=""; trap 'rm -rf "$live" "$live.out" "$live.err"; [ -n "$jl" ] && rm -rf -- "$jl"; [ -n "${sshstub:-}" ] && rm -rf -- "$sshstub"; [ -n "${gen:-}" ] && rm -rf -- "$gen"; [ -n "${repo2:-}" ] && rm -rf -- "$repo2"; [ -n "${sshdown:-}" ] && rm -rf -- "$sshdown"; [ -n "${ad:-}" ] && { chmod 700 "$ad/shut" 2>/dev/null; rm -rf -- "$ad"; }; [ -n "$live2" ] && rm -rf "$live2"; [ -n "$stub" ] && rm -rf "$stub"' EXIT
 pass=0; fail=0
 run() { HA_SSH=local HA_REMOTE_DIR="$1" "$SH" packages >"$live.out" 2>&1; echo $?; }
 runp() { PATH="$2:$PATH" HA_SSH=local HA_REMOTE_DIR="$1" "$SH" packages >"$live.out" 2>&1; echo $?; }   # with a stub dir first on PATH
@@ -198,6 +198,27 @@ if command -v jq >/dev/null; then
     [ "$t" = 2 ] && { pass=$((pass+1)); printf '  ok   %s\n' "assets, far side exits $code: 2, never drift"; } \
       || { fail=$((fail+1)); printf '  FAIL %s (rc %s)\n' "assets, far side exits $code: 2, never drift" "$t"; }
   done
+  # The remote loop itself, on real directories through the draining stub (r4 #1): ASSETS is read from the
+  # script, so the loop is lifted out and fed two paths of our own.
+  loop="$(sed -n '/^assets_live_md5() {/,/^}/p' "$SH")"
+  defs="$(grep -E '^q\(\) \{' "$SH"; sed -n '/^asset_fields() {/,/^}/p' "$SH")"   # the script's own, not copies
+  if [ -n "$loop" ] && [ "$(id -u)" != 0 ]; then
+    ad="$(mktemp -d -p "$base" ha-pkg-assets.XXXXXX)"; mkdir -p "$ad/open" "$ad/shut/inner"; echo x > "$ad/open/here"
+    chmod 000 "$ad/shut"
+    tst() { # $1 path -> exit code of assets_live_md5 for that one path, via the draining ssh stub
+      ( SSH_OPTS=(); HA_SSH=stubhost; ASSETS=("repo:$1:none"); PATH="$sshstub:$PATH"
+        eval "$defs"
+        eval "$loop"; assets_live_md5 > /dev/null ) < /dev/null; echo $?; }
+    for c in "present:$ad/open/here:0" "absent under a searchable dir:$ad/open/gone:0" \
+             "absent-looking under an unsearchable dir:$ad/shut/inner/x:2" "a whole missing tree:$ad/nope/a/b:0"; do
+      n="${c%%:*}"; rest="${c#*:}"; p="${rest%:*}"; want="${rest##*:}"; got="$(tst "$p")"
+      [ "$got" = "$want" ] && { pass=$((pass+1)); printf '  ok   %s\n' "assets remote loop, $n: $want"; } \
+        || { fail=$((fail+1)); printf '  FAIL %s (got %s, want %s)\n' "assets remote loop, $n" "$got" "$want"; }
+    done
+    chmod 700 "$ad/shut"; rm -rf -- "$ad"
+  else
+    printf '  SKIP assets remote-loop cases: running as root (chmod 000 does not bind root)\n'
+  fi
   printf '#!/bin/sh\nexit 255\n' > "$sshdown/ssh"; chmod 700 "$sshdown/ssh"
   r=0; PATH="$sshdown:$PATH" HA_SSH=stubhost HA_TOKEN=not-a-token HA_DASH_GEN=/nonexistent/gen.py "$SH" status --json \
     < /dev/null >"$live.out" 2>"$live.err" || r=$?
