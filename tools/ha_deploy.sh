@@ -19,6 +19,7 @@
 #   ./tools/ha_deploy.sh push --all      # every differing package (required if >1)
 #   ./tools/ha_deploy.sh push --from-worktree   # push uncommitted state on purpose
 #   ./tools/ha_deploy.sh push --dry-run
+#   ./tools/ha_deploy.sh <status|dash|assets|packages> --json   # one JSON object (#581); see json_mode
 #
 # `push` RE-CHECKS THE DASHBOARD AFTERWARDS (#333). A push adds and removes entities; the Lovelace
 # view wires entities by id, so a removal turns its card into a dead row — and every pre-flight gate
@@ -190,7 +191,12 @@ packages() { # repo package basenames, sorted
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # POSIX single-quote escaping: safe for sh here and over ssh (review of #576 / #580)
 
 rsh() { # $1 command -> run it where the live packages are. HA_SSH=local runs it here (test harness only).
-  if [ "$HA_SSH" = local ]; then sh -c "$1"; else ssh "${SSH_OPTS[@]}" "$HA_SSH" "$1"; fi
+  # stdin is /dev/null on BOTH branches. ssh reads its stdin to forward it, so inside cmd_packages'
+  # `while read … <<< "$pkgs"` loop the first `rsh cat` swallowed the rest of the list: against the real VM
+  # `packages` compared smol_bard.yaml and silently skipped the other three (found 2026-12-15 while adding
+  # --json, #581; the HA_SSH=local harness could not see it, as `sh -c` never reads stdin). No caller feeds
+  # rsh on stdin: push writes through its own ssh calls.
+  if [ "$HA_SSH" = local ]; then sh -c "$1" < /dev/null; else ssh "${SSH_OPTS[@]}" "$HA_SSH" "$1" < /dev/null; fi
 }
 
 fetch_remote() { # $1 basename -> stdout, empty on any failure (status/diff only; `packages` fetches itself)
@@ -297,9 +303,27 @@ asset_fields() { # $1 manifest entry -> sets REPO_P / LIVE_P / RELOAD_A in the c
 assets_live_md5() { # -> "<md5>  <live path>" for those that EXIST live (absent = no line)
   local -a lp=(); local e
   for e in "${ASSETS[@]}"; do asset_fields "$e"; lp+=("$LIVE_P"); done
-  # One round trip for all of them. A missing file simply produces no line, which is precisely
-  # the MISSING signal — `md5sum` on an absent path is an error, not an empty hash.
-  ssh "${SSH_OPTS[@]}" "$HA_SSH" "md5sum ${lp[*]} 2>/dev/null" || true
+  # One round trip for all of them. ABSENCE is decided on the remote side: an absent path produces no
+  # line, which is precisely the MISSING signal. Every other outcome must be a hash, so ANY nonzero exit
+  # is "could not check" (2): ssh's own failure (255), no md5sum (127), an unreadable file (md5sum 1,
+  # mapped to 3). Before, a blanket `|| true` turned an unreachable VM into "every asset MISSING", i.e.
+  # verified drift (xreview #591 r2 #1, r3 #1).
+  # `[ -e ]` alone is not absence: it is also false under a directory the ssh user cannot search. So for a
+  # path that is not there, walk up to the nearest ancestor `-d` can see; only if THAT is searchable could
+  # we have seen the next component, and the path is truly absent. Otherwise exit 3 (r4 #1). An
+  # untraversable directory higher up makes `-d` false below it, so the walk stops AT it and fails `-x`.
+  # The walk is LEXICAL, so a symlink on the way (or the path itself) whose target cannot be resolved would
+  # be stepped over: any such link is exit 3 too, a dangling one included — never MISSING (r5 #1).
+  # stdin is /dev/null for the same reason as rsh.
+  local cmd="for p in" x out rc=0
+  for x in "${lp[@]}"; do cmd="$cmd $(q "$x")"; done
+  cmd="$cmd; do if [ -e \"\$p\" ]; then md5sum \"\$p\" || exit 3; continue; fi"
+  cmd="$cmd; [ -L \"\$p\" ] && exit 3"
+  cmd="$cmd; d=\"\${p%/*}\"; while [ -n \"\$d\" ] && [ ! -d \"\$d\" ]; do [ -L \"\$d\" ] && exit 3; d=\"\${d%/*}\"; done"
+  cmd="$cmd; [ -z \"\$d\" ] || [ -x \"\$d\" ] || exit 3; done"
+  out="$(ssh "${SSH_OPTS[@]}" "$HA_SSH" "$cmd" < /dev/null)" || rc=$?
+  [ "$rc" -eq 0 ] || return 2
+  printf '%s\n' "$out"
 }
 
 cmd_assets() { # read-only; 0 in sync · 1 drift · 2 could not check
@@ -427,7 +451,7 @@ cmd_diff() {
 # to have been wrong three times (span re-keying, prefix collisions, the `?v=` cache-buster). A
 # second copy here would drift from that one the first time either is edited, and then this
 # tool would report "in sync" about a dashboard that is not.
-DASH_GEN="$REPO_DIR/ha/dashboard/build_control_room.py"
+DASH_GEN="${HA_DASH_GEN:-$REPO_DIR/ha/dashboard/build_control_room.py}"   # override only for tools/test_ha_pkg_drift.sh
 
 cmd_dash() { # read-only; prints the generator's report, returns 0 in sync / 1 drift / 2 error
   echo "dashboard (Lovelace view, via build_control_room.py --check):"
@@ -906,6 +930,115 @@ cmd_push() {
     esac
   fi
 }
+
+# --- --json (#581) ---------------------------------------------------------------------------
+# One JSON object on stdout for the four read-only checks, built from the SAME exit-coded functions
+# the `packages`, `dash` and `assets` text modes use (nothing here re-implements a comparison). Exit codes
+# are those modes' own: packages/assets 0 · 1 · 2, dash 0 · 1 · 2 · 3 · 5, status always 0 (read `drift`
+# and `unverified`). Differences, each in the safe direction (xreview #591 r1):
+#   - `status --json` takes its package verdicts from `packages` (#575), not from text `status`'s own
+#     loop. They disagree twice: a fetch failure (text status: MISSING; packages: 2, could not check), and
+#     two identical EMPTY files (text status: MISSING, because it tests `-s`; packages: in sync, which
+#     #575 tests on purpose). Text status is the less exact of the two in both.
+#   - Without python3 or a scratch dir there is no JSON to print, so the exit is 2 (could not check),
+#     where text `dash`/`status` would have exited 0. Never a false 0.
+#   - A dash that SKIPPED (no generator, python or token) exits 0 as before, and the JSON says "skipped"
+#     rather than "in_sync" — the text could only say that in prose.
+json_mode() { # $1 status|dash|assets|packages
+  command -v python3 >/dev/null || { echo "  --json needs python3 — not checked" >&2; return 2; }
+  local d
+  d="$(mktemp -d -p "${TMPDIR:-$HOME/.cache}" ha-json.XXXXXX)" && [ -d "$d" ] || {
+    echo "  could not create a scratch dir under ${TMPDIR:-$HOME/.cache} — not checked" >&2; return 2; }
+  # No RETURN trap of our own: cmd_packages/cmd_status set one that OUTLIVES them (bash RETURN traps are
+  # global), and it would fire again when json_mode returns, with their local `tmp` unbound under set -u
+  # (exit 1). So each call clears it, and the scratch dir is removed explicitly below.
+  local prc=- drc=- arc=-
+  case "$1" in
+    packages|status) prc=0; cmd_packages > "$d/packages" 2>&1 || prc=$?; trap - RETURN ;;
+  esac
+  case "$1" in
+    dash|status) drc=0; cmd_dash > "$d/dash" 2>&1 || drc=$?; trap - RETURN ;;
+  esac
+  case "$1" in
+    assets|status) arc=0; cmd_assets > "$d/assets" 2>&1 || arc=$?; trap - RETURN ;;
+  esac
+  local rc=0
+  python3 - "$1" "$d" "$prc" "$drc" "$arc" <<'PY' || rc=$?
+import json, os, re, sys
+mode, d, prc, drc, arc = sys.argv[1:6]
+
+def lines(name):
+    try:
+        with open(os.path.join(d, name), encoding="utf-8", errors="replace") as f:
+            return [l.rstrip("\n") for l in f]
+    except OSError:
+        return []
+
+def body(ls):  # the report lines, de-indented; blank lines dropped
+    return [l[2:] if l.startswith("  ") else l for l in ls if l.strip()]
+
+STATE = {0: "in_sync", 1: "drift", 2: "could_not_check"}
+DASH = {0: "in_sync", 1: "live_only_cards", 2: "could_not_check", 3: "dead_rows", 5: "uncovered_nodes"}
+PKG = re.compile(r"^  (.+?)\s+(in sync|MISSING on live|DIFFERS  \(repo-only lines: (\d+), live-only lines: (\d+)\))$")
+LIVE_ONLY = re.compile(r"^  LIVE-ONLY (.+)$")
+
+def packages():
+    rc, items, other = int(prc), [], []
+    for l in lines("packages"):
+        lo, m = LIVE_ONLY.match(l), PKG.match(l)
+        if lo:
+            items.append({"name": lo.group(1), "state": "live_only"})
+        elif m:
+            st = {"in sync": "in_sync", "MISSING on live": "missing_on_live"}.get(m.group(2), "differs")
+            it = {"name": m.group(1), "state": st}
+            if st == "differs":
+                it.update(repo_only_lines=int(m.group(3)), live_only_lines=int(m.group(4)))
+            items.append(it)
+        elif l.strip():
+            other.append(l.strip())
+    return {"rc": rc, "state": STATE.get(rc, "could_not_check"), "packages": items, "messages": other}
+
+def dash():
+    rc, ls = int(drc), lines("dash")
+    skipped = rc == 0 and any(l.rstrip().endswith("— skipped") for l in ls)
+    return {"rc": rc, "state": "skipped" if skipped else DASH.get(rc, "could_not_check"), "report": body(ls[1:])}
+
+def assets():
+    rc = int(arc)
+    return {"rc": rc, "state": STATE.get(rc, "could_not_check"), "report": body(lines("assets"))}
+
+if mode == "packages":
+    out, code = dict(mode=mode, **packages()), int(prc)
+elif mode == "dash":
+    out, code = dict(mode=mode, **dash()), int(drc)
+elif mode == "assets":
+    out, code = dict(mode=mode, **assets()), int(arc)
+else:
+    p, da, a = packages(), dash(), assets()
+    rcs = (p["rc"], da["rc"], a["rc"])
+    out = {"mode": "status", "packages": p, "dash": da, "assets": a,
+           "drift": any(r in (1, 3, 5) for r in rcs),
+           "unverified": any(r not in (0, 1, 3, 5) for r in rcs) or da["state"] == "skipped"}
+    code = 0
+print(json.dumps(out, indent=1))
+sys.exit(code)
+PY
+  rm -rf -- "$d"
+  return "$rc"
+}
+
+# --json ANYWHERE in the arguments is either exactly `<read-only mode> --json` or refused before any mode
+# runs: `pull x --json` must never reach cmd_pull, which ignores extra arguments and writes the repo
+# (xreview #591 r1 #2).
+for _a in "$@"; do
+  [ "$_a" = "--json" ] || continue
+  case "${1:-}" in
+    status|dash|assets|packages) [ "$#" -eq 2 ] && [ "${2:-}" = "--json" ] \
+      || die "--json takes no other arguments: $0 ${1} --json" ;;
+    *) die "--json is for status | dash | assets | packages, not '${1:-}'" ;;
+  esac
+  rc=0; json_mode "$1" || rc=$?; exit "$rc"
+done
 
 case "${1:-status}" in
   status) cmd_status ;;
