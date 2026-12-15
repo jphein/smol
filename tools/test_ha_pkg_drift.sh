@@ -204,13 +204,16 @@ if command -v jq >/dev/null; then
   defs="$(grep -E '^q\(\) \{' "$SH"; sed -n '/^asset_fields() {/,/^}/p' "$SH")"   # the script's own, not copies
   if [ -n "$loop" ] && [ "$(id -u)" != 0 ]; then
     ad="$(mktemp -d -p "$base" ha-pkg-assets.XXXXXX)"; mkdir -p "$ad/open" "$ad/shut/inner"; echo x > "$ad/open/here"
+    ln -s "$ad/shut/inner" "$ad/open/link"; ln -s "$ad/open/never" "$ad/open/dangling"
     chmod 000 "$ad/shut"
     tst() { # $1 path -> exit code of assets_live_md5 for that one path, via the draining ssh stub
       ( SSH_OPTS=(); HA_SSH=stubhost; ASSETS=("repo:$1:none"); PATH="$sshstub:$PATH"
         eval "$defs"
         eval "$loop"; assets_live_md5 > /dev/null ) < /dev/null; echo $?; }
     for c in "present:$ad/open/here:0" "absent under a searchable dir:$ad/open/gone:0" \
-             "absent-looking under an unsearchable dir:$ad/shut/inner/x:2" "a whole missing tree:$ad/nope/a/b:0"; do
+             "absent-looking under an unsearchable dir:$ad/shut/inner/x:2" "a whole missing tree:$ad/nope/a/b:0" \
+             "under a symlink into an unsearchable dir:$ad/open/link/x:2" "a dangling symlink:$ad/open/dangling:2" \
+             "under a dangling symlink:$ad/open/dangling/x:2"; do
       n="${c%%:*}"; rest="${c#*:}"; p="${rest%:*}"; want="${rest##*:}"; got="$(tst "$p")"
       [ "$got" = "$want" ] && { pass=$((pass+1)); printf '  ok   %s\n' "assets remote loop, $n: $want"; } \
         || { fail=$((fail+1)); printf '  FAIL %s (got %s, want %s)\n' "assets remote loop, $n" "$got" "$want"; }

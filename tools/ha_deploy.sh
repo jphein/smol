@@ -312,11 +312,14 @@ assets_live_md5() { # -> "<md5>  <live path>" for those that EXIST live (absent 
   # path that is not there, walk up to the nearest ancestor `-d` can see; only if THAT is searchable could
   # we have seen the next component, and the path is truly absent. Otherwise exit 3 (r4 #1). An
   # untraversable directory higher up makes `-d` false below it, so the walk stops AT it and fails `-x`.
+  # The walk is LEXICAL, so a symlink on the way (or the path itself) whose target cannot be resolved would
+  # be stepped over: any such link is exit 3 too, a dangling one included — never MISSING (r5 #1).
   # stdin is /dev/null for the same reason as rsh.
   local cmd="for p in" x out rc=0
   for x in "${lp[@]}"; do cmd="$cmd $(q "$x")"; done
   cmd="$cmd; do if [ -e \"\$p\" ]; then md5sum \"\$p\" || exit 3; continue; fi"
-  cmd="$cmd; d=\"\${p%/*}\"; while [ -n \"\$d\" ] && [ ! -d \"\$d\" ]; do d=\"\${d%/*}\"; done"
+  cmd="$cmd; [ -L \"\$p\" ] && exit 3"
+  cmd="$cmd; d=\"\${p%/*}\"; while [ -n \"\$d\" ] && [ ! -d \"\$d\" ]; do [ -L \"\$d\" ] && exit 3; d=\"\${d%/*}\"; done"
   cmd="$cmd; [ -z \"\$d\" ] || [ -x \"\$d\" ] || exit 3; done"
   out="$(ssh "${SSH_OPTS[@]}" "$HA_SSH" "$cmd" < /dev/null)" || rc=$?
   [ "$rc" -eq 0 ] || return 2
