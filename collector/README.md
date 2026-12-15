@@ -124,8 +124,11 @@ only pass `--status-host 0.0.0.0` if you truly want it LAN-visible.
 
 **Live deploy:** running on **disks** as a *user* service (`~/.config/systemd/user/
 smol-collector.service`, linger enabled → survives reboot, no sudo) at
-`10.0.11.117:9999`. Redeploy = `scp collector/collector.py disks:~/smol-collector/`
-then `ssh disks 'systemctl --user restart smol-collector'`.
+`10.0.11.117:9999`. Redeploy with `collector/deploy.sh` (from a clean checkout): it backs up
+the live file, copies `collector.py`, writes `collector.hash` (the last commit that touched
+`collector/`) beside it, restarts the user service, and exits non-zero unless `/api/version` then
+reports that hash. A copied file has no git beside it, so without the stamp the hash read `dev`
+(Flow 903f9cf9: realm-sigil coverage needs a real commit).
 
 ## Honesty / security
 

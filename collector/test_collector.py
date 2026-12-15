@@ -220,6 +220,55 @@ class TestUdpLoopback(unittest.TestCase):
             os.unlink(path)
 
 
+class TestStampedHash(unittest.TestCase):
+    """The deploy-stamped commit (Flow 903f9cf9): env, then collector.hash, then git, then 'dev'."""
+
+    def setUp(self):
+        self.dir = os.path.dirname(os.path.abspath(collector.__file__))
+        self.path = os.path.join(self.dir, collector.HASH_FILE)
+        self.had = os.path.exists(self.path)
+        self.assertFalse(self.had, "a collector.hash already sits beside the source; refusing to touch it")
+        self.env = os.environ.pop(collector.HASH_ENV, None)
+
+    def tearDown(self):
+        if not self.had and os.path.exists(self.path):
+            os.remove(self.path)
+        os.environ.pop(collector.HASH_ENV, None)
+        if self.env is not None:
+            os.environ[collector.HASH_ENV] = self.env
+
+    def _write(self, text):
+        with open(self.path, "w", encoding="ascii") as f:
+            f.write(text)
+
+    def test_file_is_used(self):
+        self._write("cb84baf\n")
+        self.assertEqual(collector._compute_git_short_hash(), "cb84baf")
+
+    def test_env_wins_over_file(self):
+        self._write("cb84baf\n")
+        os.environ[collector.HASH_ENV] = "0123456789abcdef"
+        self.assertEqual(collector._compute_git_short_hash(), "0123456789abcdef")
+
+    def test_junk_is_never_believed(self):
+        for junk in ("dev", "CB84BAF", "cb84ba", "cb84baf; rm -rf", "<script>", "g" * 7, "a" * 41):
+            self._write(junk)
+            os.environ[collector.HASH_ENV] = junk
+            self.assertNotEqual(collector._stamped_hash(), junk, junk)
+            self.assertIsNone(collector._stamped_hash(), junk)
+
+    def test_version_dict_carries_it(self):
+        self._write("cb84baf")
+        old, collector._GIT_HASH = collector._GIT_HASH, None
+        try:
+            v = collector.version_dict("2026-12-15T00:00:00+00:00", 1)
+        finally:
+            collector._GIT_HASH = old
+        self.assertEqual(v["hash"], "cb84baf")
+        self.assertEqual(v["commit_url"], "https://github.com/jphein/smol/commit/cb84baf")
+        self.assertTrue(v["version"].endswith("· cb84baf"), v["version"])
+
+
 class TestStatusEndpoint(unittest.TestCase):
     """The optional status HTTP: GET / and GET /api/version JSON shapes."""
 
