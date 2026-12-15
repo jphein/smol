@@ -915,8 +915,36 @@ def _pick(nid, own, f):
     pat=re.compile(rf"^sensor\.smol_{nid}(?:_[a-z0-9]+)*_{f}$")
     return next((e for e in sorted(own) if pat.match(e)), None)
 
-def resolve_fw(nid, own):
-    out={f:_pick(nid,own,f) for f in HEARTBEAT+DIAG}
+# DEVICE-LESS DIAG (ha lane, row 7279be48, 2026-12-15). The firmware publishes its DIAG discovery configs WITHOUT a
+# device block ON PURPOSE (rust/clock/src/net/wifi.rs, the "NO `device` BLOCK" comment: measured on the broker, a
+# device block makes HA prefix the device name and the entity_id stops being `sensor.smol_<id>_<obj>`). So those
+# entities have device_id None, `own` (device-attached rows only) can never hold them, and every DIAG field resolved to
+# None: the VITALS history graphs had no entities and the generator dropped them while the live board still had them.
+# They are recognised instead by the unique_id the FIRMWARE writes, `smol_<id>_<key>_mirror` on the mqtt platform,
+# which no hand-written package and no other provisioner uses. Husks stay out: a `restored: true` state (nothing
+# provides it any more) and a disabled entry are skipped, the same discriminator the DEAD ROWS audit uses.
+_DIAG_UID_RE=re.compile(r"^smol_(\d+)_[a-z0-9_]+_mirror$")
+
+def deviceless_diag(ents, st, nids):
+    """nid -> sorted entity_ids of the firmware's device-less DIAG entities, for nodes in `nids` only."""
+    out={}
+    for e in ents:
+        if not isinstance(e,dict) or e.get("device_id") or e.get("platform")!="mqtt" or e.get("disabled_by"):
+            continue
+        m=_DIAG_UID_RE.fullmatch(str(e.get("unique_id") or ""))
+        eid=e.get("entity_id")
+        if not m or not isinstance(eid,str) or int(m.group(1)) not in nids:
+            continue
+        if ((st.get(eid) or {}).get("attributes") or {}).get("restored") is True:
+            continue
+        out.setdefault(int(m.group(1)),[]).append(eid)
+    return {k:sorted(v) for k,v in out.items()}
+
+def resolve_fw(nid, own, diag=()):
+    """HEARTBEAT and `update` come ONLY from device-attached rows (their liveness rule depends on it). DIAG fields
+    prefer a device-attached row (recorder history, see _pick) and fall back to the firmware's device-less ones."""
+    out={f:_pick(nid,own,f) for f in HEARTBEAT}
+    out.update({f:_pick(nid,own,f) or _pick(nid,diag,f) for f in DIAG})
     out["update"]=next((e for e in sorted(own) if re.match(rf"^update\.smol_{nid}(?:_[a-z0-9]+)*_update$",e)), None)
     return out
 
@@ -996,7 +1024,7 @@ async def discover_fleet(ws, st):
             continue
         nid=int(hit.group(1))
         dev_to_nid[d["id"]]=nid
-        meta=fleet.setdefault(nid,{"id":nid,"name":None,"sw":None,"own":[],"models":[],"_names":[]})
+        meta=fleet.setdefault(nid,{"id":nid,"name":None,"sw":None,"own":[],"diag":[],"models":[],"_names":[]})
         if model: meta["models"].append(model)
         # NAME IS CHOSEN AFTER the entity pass, not here — see below. Both duplicates carry a
         # plausible name and picking the first one live-tested as a regression: id162 rendered as
@@ -1010,6 +1038,8 @@ async def discover_fleet(ws, st):
             rejected.append({"ident":hit.string,"model":model,"name":d.get("name"),
                              "why":f"ACCEPTED as id{nid}, but model is not '{SIGIL_MODEL}…' "
                                    f"— registry duplicate or foreign provisioner"})
+    for nid,eids in deviceless_diag(ents, st, set(fleet)).items():
+        fleet[nid]["diag"]=eids
     per_dev={}
     for e in ents:
         nid=dev_to_nid.get(e.get("device_id"))
@@ -1031,7 +1061,7 @@ async def discover_fleet(ws, st):
         del meta["_names"]
     out={}
     for meta in fleet.values():
-        nid=meta["id"]; meta["fw"]=resolve_fw(nid,meta["own"])
+        nid=meta["id"]; meta["fw"]=resolve_fw(nid,meta["own"],meta.get("diag",()))
         # LIVENESS — only the firmware-discovered entities may be trusted. They carry
         # expire_after (300 telemetry / 120 uplink) so they genuinely go unavailable when a
         # board stops talking. The hand-written package sensors mostly do NOT: ids 7/8/9 each
