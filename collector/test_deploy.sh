@@ -28,6 +28,7 @@ cat > "$T/stub/systemctl" <<'EOF'
 case "$*" in
   *"-p MainPID --value"*) cat "$HOME/pid" ;;
   *"-p ExecStart"*) f="$HOME/smol-collector/collector.py"; [ -z "${STUB_EXEC_OTHER:-}" ] || f="$HOME/smol-collector/old.py"
+                    [ -z "${STUB_EXEC_ARG:-}" ] || f="$HOME/smol-collector/old.py $f"   # collector.py only an argument
                     echo "ExecStart={ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 $f --status-port 9998 --status-host 127.0.0.1 ; }" ;;
   *restart*) [ -z "${STUB_RESTART_FAIL:-}" ] || exit 2
              [ -n "${STUB_KEEP_PID:-}" ] || echo $(( $(cat "$HOME/pid") + 1 )) > "$HOME/pid" ;;
@@ -42,7 +43,23 @@ EOF
 cat > "$T/stub/ps" <<'EOF'
 #!/bin/sh
 f="$HOME/smol-collector/collector.py"; [ -z "${STUB_PS_OTHER:-}" ] || f="$HOME/smol-collector/old.py"
+[ -z "${STUB_PS_ARG:-}" ] || f="$HOME/smol-collector/old.py $f"   # collector.py only an argument to old.py
 echo "/usr/bin/python3 $f --port 9999 --status-port 9998"
+EOF
+cat > "$T/stub/md5sum" <<'EOF'
+#!/bin/sh
+[ -z "${STUB_MD5_FAIL:-}" ] || exit 1   # the first md5sum is the local one: the deploy must stop there
+PATH="${PATH#*:}" exec md5sum "$@"
+EOF
+cat > "$T/stub/mv" <<'EOF'
+#!/bin/sh
+# STUB_MV_SIG: a TERM reaches the deploy script at the rename of the staged collector.py, either before the
+# rename happens (it never does) or just after it, before the script can record it (xreview #592 r3 #2).
+case "${STUB_MV_SIG:-}:$*" in
+  before:*/.collector.py.*) kill -TERM "$PPID"; exit 0 ;;
+  after:*/.collector.py.*) PATH="${PATH#*:}" mv "$@"; kill -TERM "$PPID"; exit 0 ;;
+esac
+PATH="${PATH#*:}" exec mv "$@"
 EOF
 cat > "$T/stub/base64" <<'EOF'
 #!/bin/sh
@@ -50,7 +67,7 @@ cat > "$T/stub/base64" <<'EOF'
 [ "${1:-}" = -d ] && [ -n "${STUB_B64_EMPTY:-}" ] && { cat > /dev/null; exit 0; }
 exec /usr/bin/base64 "$@"
 EOF
-chmod 755 "$T/stub/ssh" "$T/stub/systemctl" "$T/stub/curl" "$T/stub/ps" "$T/stub/base64"
+chmod 755 "$T/stub/ssh" "$T/stub/systemctl" "$T/stub/curl" "$T/stub/ps" "$T/stub/base64" "$T/stub/mv" "$T/stub/md5sum"
 cp "$here/deploy.sh" "$here/collector.py" "$T/repo/collector/"
 git -C "$T/repo" init -q && git -C "$T/repo" add collector && git -C "$T/repo" -c user.name=t -c user.email=t@t commit -qm c \
   || { echo "could not make the scratch repo" >&2; exit 2; }
@@ -88,6 +105,20 @@ fresh; r=$(run STUB_PS_OTHER=1)
 [ "$r" = 1 ] && grep -q "is not running" "$T/out" && ok "the right hash and pid from a process NOT running collector.py is NOT VERIFIED (1)" || no "ps other (rc $r)"
 fresh; r=$(run STUB_EXEC_OTHER=1)
 [ "$r" = 2 ] && grep -q "ExecStart does not run" "$T/out" && unchanged && ok "a unit that runs another file is refused (2), nothing changed" || no "exec other (rc $r)"
+# the program must BE collector.py, not have it as an argument (r3 #1), in the unit and in the live process
+fresh; r=$(run STUB_EXEC_ARG=1)
+[ "$r" = 2 ] && grep -q "ExecStart does not run" "$T/out" && unchanged && ok "a unit running old.py with collector.py as its ARGUMENT is refused (2)" || no "exec arg (rc $r)"
+fresh; r=$(run STUB_PS_ARG=1)
+[ "$r" = 1 ] && grep -q "is not running" "$T/out" && ok "a process running old.py with collector.py as its ARGUMENT is NOT VERIFIED (1)" || no "ps arg (rc $r)"
+# a signal at the rename: before it nothing changed (2); after it the new file is live (1) (r3 #2)
+fresh; r=$(run STUB_MV_SIG=before)
+[ "$r" = 2 ] && grep -q interrupted "$T/out" && unchanged && [ -z "$(ls -A "$L" | grep '^\.collector\.py\.')" ] && ok "a signal before the rename is 2, nothing changed, no staging left" || no "signal before mv (rc $r)"
+fresh; r=$(run STUB_MV_SIG=after)
+[ "$r" = 1 ] && grep -q interrupted "$T/out" && cmp -s "$L/collector.py" "$here/collector.py" && ok "a signal just after the rename is 1 (swapped)" || no "signal after mv (rc $r)"
+# no earlier collector.py at all: the rollback must remove the new one (r3 #3)
+fresh; rm "$L/collector.py"; r=$(run STUB_HASH=deadbee)
+b=$(ls -d "$L"/backup-* | head -1); env HOME="$T/home" PATH="$T/stub:$PATH" sh "$b/rollback.sh" > "$T/out" 2>&1
+[ "$r" = 1 ] && [ ! -e "$L/collector.py" ] && grep -qx 1111111 "$L/collector.hash" && ok "rollback from a host with no collector.py removes the new one" || no "rollback (no old file, rc $r)"
 fresh; r=$(run STUB_RESTART_FAIL=1)
 [ "$r" = 1 ] && grep -q "restart failed" "$T/out" && ! grep -qx 'OLD = 1' "$L/collector.py" && ok "a failed restart AFTER the swap is 1 (swapped), never 2" || no "restart fail (rc $r)"
 fresh; r=$(run STUB_B64_FAIL=1)
@@ -117,6 +148,12 @@ fresh; r=$(run STUB_TRUNC=100)
 
 fresh; r=$(run --dry-run)
 [ "$r" = 0 ] && unchanged && grep -q "dry run" "$T/out" && ok "--dry-run changes nothing (0)" || no "dry run (rc $r)"
+
+# local preparation that fails is 2 (nothing sent), never set -e's 1 (r3 #4)
+fresh; r=$(run STUB_MD5_FAIL=1)
+[ "$r" = 2 ] && grep -q "could not hash" "$T/out" && unchanged && ok "a local md5sum that fails is refused (2)" || no "md5 fails (rc $r)"
+fresh; r=$(run GIT_DIR="$T/nope")
+[ "$r" = 2 ] && unchanged && ok "a git that cannot read the repo is refused (2), never a clean tree" || no "git fails (rc $r)"
 
 printf 'def (\n' > "$T/repo/collector/collector.py"
 fresh; r=$(run)

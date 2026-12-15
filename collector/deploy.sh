@@ -16,7 +16,10 @@
 # timeout) · 2 nothing changed (dirty tree, bad input, no ssh, md5/syntax/ExecStart mismatch, interrupted before
 # the swap) · 75 another deploy holds the lock. Flow 903f9cf9.
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# Nothing has been sent until the deploy session starts, so any local failure before it is 2, never set -e's 1
+# (xreview #592 r3 #4). Cleared just before that session.
+trap 'echo "a local step failed before anything was sent: nothing changed" >&2; exit 2' ERR
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 HOST="${COLLECTOR_HOST:-disks}"
 PORT="${COLLECTOR_STATUS_PORT:-9998}"
 VERIFY_S="${COLLECTOR_VERIFY_S:-20}"
@@ -35,12 +38,15 @@ esac
 [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._@-]*$ ]] || { echo "COLLECTOR_HOST '$HOST' is not a plain host name" >&2; exit 2; }
 SSH=("${COLLECTOR_SSH:-ssh}" -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 
-if [ -n "$(git status --porcelain -- collector/)" ]; then
+# Each step checked by itself: a git status that fails prints nothing, which would read as a clean tree.
+ST="$(git status --porcelain -- collector/)" || { echo "could not read the git status of collector/" >&2; exit 2; }
+if [ -n "$ST" ]; then
   echo "refusing: collector/ has uncommitted changes; deploy a commit" >&2; exit 2
 fi
-HASH="$(git log -1 --format=%h --abbrev=7 -- collector/)"
+HASH="$(git log -1 --format=%h --abbrev=7 -- collector/)" || { echo "could not read the collector's commit" >&2; exit 2; }
 [[ "$HASH" =~ ^[0-9a-f]{7,40}$ ]] || { echo "could not read the collector's commit" >&2; exit 2; }
-LOCAL_MD5="$(md5sum < collector/collector.py | cut -d' ' -f1)"
+[ -f collector/collector.py ] && [ -r collector/collector.py ] || { echo "cannot read collector/collector.py" >&2; exit 2; }
+LOCAL_MD5="$(md5sum < collector/collector.py | cut -d' ' -f1)" || { echo "could not hash collector/collector.py" >&2; exit 2; }
 [[ "$LOCAL_MD5" =~ ^[0-9a-f]{32}$ ]] || { echo "could not hash collector/collector.py" >&2; exit 2; }
 LIVE_MD5="$(timeout 30 "${SSH[@]}" -n "$HOST" 'md5sum < "$HOME/smol-collector/collector.py" 2>/dev/null | cut -d" " -f1')" \
   || { echo "could not reach $HOST" >&2; exit 2; }
@@ -55,18 +61,30 @@ if [ "$DRY" -eq 1 ]; then echo "dry run: nothing copied, nothing restarted"; exi
 read -r -d '' REMOTE <<'SH' || true
 set -u
 hash=$1 md5=$2 port=$3 verify_s=$4
-d="$HOME/smol-collector"; swapped=0; t=
-out() { echo "$1" >&2; if [ "$swapped" = 1 ]; then exit 1; else exit 2; fi; }
+d="$HOME/smol-collector"; swapped=0; renaming=0; t=
+# Swapped, or stopped at the rename with the staging file gone (so the rename happened): 1. Otherwise 2 (r3 #2).
+out() { echo "$1" >&2
+  if [ "$swapped" = 1 ] || { [ "$renaming" = 1 ] && [ -n "$t" ] && [ ! -e "$t" ]; }; then exit 1; else exit 2; fi; }
 trap 'rm -f "$t"' EXIT
-trap 'rm -f "$t"; out "interrupted"' HUP INT TERM
+trap 'out "interrupted"' HUP INT TERM
+# The program must BE this collector.py: argv[0] itself, or argv[1] after a python interpreter. A path that is
+# only an argument to some other script does not count (xreview #592 r3 #1). Words split on blanks, globs off.
+runs_here() {
+  set -f; set -- $1; set +f
+  case "${1:-}" in
+    "$d/collector.py") return 0 ;;
+    python|python3|python3.*|*/python|*/python3|*/python3.*) [ "${2:-}" = "$d/collector.py" ] ;;
+    *) return 1 ;;
+  esac
+}
+case "$d" in *[[:space:]]*) out "$d has a blank in it; the command-line checks cannot be exact: nothing changed" ;; esac
 cd "$d" || out "no $d"
 exec 9>"$d/.deploy.lock" || out "cannot open the lock"
 flock -n 9 || { echo "another deploy holds $d/.deploy.lock" >&2; exit 75; }
 # The unit must run THIS file, or a fresh hash beside it proves nothing (xreview #592 r2 #2).
-case " $(systemctl --user show -p ExecStart smol-collector) " in
-  *" $d/collector.py "*) ;;
-  *) out "smol-collector's ExecStart does not run $d/collector.py: nothing changed" ;;
-esac
+ex=$(systemctl --user show -p ExecStart smol-collector) || out "cannot read smol-collector's ExecStart: nothing changed"
+argv=$(printf '%s\n' "$ex" | sed -n 's/.*argv\[\]=\([^;]*\);.*/\1/p' | head -1)
+runs_here "$argv" || out "smol-collector's ExecStart does not run $d/collector.py: nothing changed"
 t=$(mktemp "$d/.collector.py.XXXXXX") || out "mktemp failed: nothing changed"
 cat > "$t" || out "transfer failed: nothing changed"
 got=$(md5sum < "$t" | cut -d' ' -f1)
@@ -80,14 +98,16 @@ done
 # A whole rollback, including the case with no earlier stamp: then the new stamp must go (r2 #4).
 { echo "#!/bin/sh"; echo "# restore the collector as it was before $hash, then restart it"
   echo "set -e"; echo "cd \"$d\""
-  [ -f collector.py ] && echo "cp -p \"$bak/collector.py\" collector.py"
+  # no earlier collector.py: the rollback removes the new one (r3 #3)
+  if [ -f collector.py ]; then echo "cp -p \"$bak/collector.py\" collector.py"; else echo "rm -f collector.py"; fi
   if [ -f collector.hash ]; then echo "cp -p \"$bak/collector.hash\" collector.hash"; else echo "rm -f collector.hash"; fi
   echo "systemctl --user restart smol-collector"; } > "$bak/rollback.sh" && chmod 700 "$bak/rollback.sh" \
   || out "could not write $bak/rollback.sh: nothing changed"
 old_pid=$(systemctl --user show -p MainPID --value smol-collector) || out "cannot read MainPID: nothing changed"
 chmod 644 "$t" || out "chmod failed: nothing changed"
+renaming=1
+mv -f "$t" collector.py || { renaming=0; out "mv failed: nothing changed"; }
 swapped=1
-mv -f "$t" collector.py || { swapped=0; out "mv failed: nothing changed"; }
 echo "BACKUP $bak (undo: sh $bak/rollback.sh)"
 printf '%s\n' "$hash" > collector.hash.new && mv -f collector.hash.new collector.hash || out "could not write collector.hash"
 systemctl --user restart smol-collector || out "restart failed. Undo: sh $bak/rollback.sh"
@@ -102,17 +122,18 @@ while [ "$(date +%s)" -lt "$end" ]; do
     last=$(printf '%s' "$v" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("hash",""), d.get("pid",""))' 2>/dev/null || echo unparsable)
     # the hash, from systemd's NEW MainPID, whose command line runs this directory's collector.py
     if [ "$last" = "$hash $pid" ] && [ "$pid" != 0 ] && [ "$pid" != "$old_pid" ]; then
-      case " $(ps -o args= -p "$pid" 2>/dev/null) " in
-        *" $d/collector.py "*) echo "VERIFIED /api/version reports $hash from pid $pid running $d/collector.py (was pid $old_pid)"; exit 0 ;;
-        *) last="$last (pid $pid is not running $d/collector.py)" ;;
-      esac
+      if runs_here "$(ps -o args= -p "$pid" 2>/dev/null)"; then
+        echo "VERIFIED /api/version reports $hash from pid $pid running $d/collector.py (was pid $old_pid)"; exit 0
+      fi
+      last="$last (pid $pid is not running $d/collector.py)"
     fi
   fi
   sleep 1
 done
 out "NOT VERIFIED within ${verify_s}s: /api/version said '$last', MainPID $pid (was $old_pid). Undo: sh $bak/rollback.sh"
 SH
-B64="$(printf '%s' "$REMOTE" | base64 -w0)"
+B64="$(printf '%s' "$REMOTE" | base64 -w0)" && [ -n "$B64" ] || { echo "could not encode the deploy script: nothing changed" >&2; exit 2; }
+trap - ERR   # from here a failure is the session's: its exit code says what changed
 rc=0
 # Decode first and refuse an empty result: `sh -c ""` exits 0, which would read as a verified deploy (r2 #1).
 timeout $((VERIFY_S + 60)) "${SSH[@]}" "$HOST" \
