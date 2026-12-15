@@ -18,8 +18,9 @@ no() { fail=$((fail+1)); printf '  FAIL %s\n' "$1"; sed 's/^/       /' "$T/out" 
 mkdir -p "$T/stub" "$T/repo/collector"
 cat > "$T/stub/ssh" <<'EOF'
 #!/bin/sh
-while [ $# -gt 1 ]; do case "$1" in -o) shift 2 ;; -*) shift ;; *) shift; break ;; esac; done
-if [ -n "${STUB_TRUNC:-}" ]; then head -c "$STUB_TRUNC" | HOME="$FAKE_HOME" exec sh -c "$1"; fi
+n=0; while [ $# -gt 1 ]; do case "$1" in -o) shift 2 ;; -n) n=1; shift ;; -*) shift ;; *) shift; break ;; esac; done
+[ "$n" = 1 ] && exec < /dev/null   # like ssh -n: the command reads nothing (the dry-run probe)
+if [ -n "${STUB_TRUNC:-}" ] && [ "$n" = 0 ]; then head -c "$STUB_TRUNC" | HOME="$FAKE_HOME" exec sh -c "$1"; fi
 HOME="$FAKE_HOME" exec sh -c "$1"
 EOF
 cat > "$T/stub/systemctl" <<'EOF'
@@ -46,6 +47,7 @@ EOF
 cat > "$T/stub/base64" <<'EOF'
 #!/bin/sh
 [ "${1:-}" = -d ] && [ -n "${STUB_B64_FAIL:-}" ] && exit 1
+[ "${1:-}" = -d ] && [ -n "${STUB_B64_EMPTY:-}" ] && { cat > /dev/null; exit 0; }
 exec /usr/bin/base64 "$@"
 EOF
 chmod 755 "$T/stub/ssh" "$T/stub/systemctl" "$T/stub/curl" "$T/stub/ps" "$T/stub/base64"
@@ -90,6 +92,8 @@ fresh; r=$(run STUB_RESTART_FAIL=1)
 [ "$r" = 1 ] && grep -q "restart failed" "$T/out" && ! grep -qx 'OLD = 1' "$L/collector.py" && ok "a failed restart AFTER the swap is 1 (swapped), never 2" || no "restart fail (rc $r)"
 fresh; r=$(run STUB_B64_FAIL=1)
 [ "$r" = 2 ] && grep -q "cannot decode" "$T/out" && unchanged && ok "a failed decode on the host is 2, never a false 0" || no "b64 (rc $r)"
+fresh; r=$(run STUB_B64_EMPTY=1)
+[ "$r" = 2 ] && grep -q "cannot decode" "$T/out" && unchanged && ok "a decode that 'succeeds' with nothing is 2, never sh -c \"\" = 0" || no "b64 empty (rc $r)"
 fresh; r=$(run STUB_PID=100)
 [ "$r" = 1 ] && ok "the right hash from the OLD pid is NOT VERIFIED (1)" || no "old pid (rc $r)"
 fresh; r=$(run STUB_KEEP_PID=1)
