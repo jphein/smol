@@ -433,7 +433,7 @@ cmd_diff() {
 # to have been wrong three times (span re-keying, prefix collisions, the `?v=` cache-buster). A
 # second copy here would drift from that one the first time either is edited, and then this
 # tool would report "in sync" about a dashboard that is not.
-DASH_GEN="$REPO_DIR/ha/dashboard/build_control_room.py"
+DASH_GEN="${HA_DASH_GEN:-$REPO_DIR/ha/dashboard/build_control_room.py}"   # override only for tools/test_ha_pkg_drift.sh
 
 cmd_dash() { # read-only; prints the generator's report, returns 0 in sync / 1 drift / 2 error
   echo "dashboard (Lovelace view, via build_control_room.py --check):"
@@ -915,12 +915,17 @@ cmd_push() {
 
 # --- --json (#581) ---------------------------------------------------------------------------
 # One JSON object on stdout for the four read-only checks, built from the SAME exit-coded functions
-# the text modes use (nothing here re-implements a comparison), so the JSON cannot say "in sync" where
-# the text would not. Exit codes are the text modes' own: packages/assets 0 · 1 · 2, dash 0 · 1 · 2 ·
-# 3 · 5, status always 0 (read `drift` and `unverified`). One deliberate difference: `status --json`
-# takes its package verdicts from `packages` (#575), which says 2 where text `status` reads a fetch
-# failure as MISSING. A dash that SKIPPED (no generator, python or token) exits 0 as before, and the
-# JSON says "skipped" rather than "in_sync" — the text could only say that in prose.
+# the `packages`, `dash` and `assets` text modes use (nothing here re-implements a comparison). Exit codes
+# are those modes' own: packages/assets 0 · 1 · 2, dash 0 · 1 · 2 · 3 · 5, status always 0 (read `drift`
+# and `unverified`). Differences, each in the safe direction (xreview #591 r1):
+#   - `status --json` takes its package verdicts from `packages` (#575), not from text `status`'s own
+#     loop. They disagree twice: a fetch failure (text status: MISSING; packages: 2, could not check), and
+#     two identical EMPTY files (text status: MISSING, because it tests `-s`; packages: in sync, which
+#     #575 tests on purpose). Text status is the less exact of the two in both.
+#   - Without python3 or a scratch dir there is no JSON to print, so the exit is 2 (could not check),
+#     where text `dash`/`status` would have exited 0. Never a false 0.
+#   - A dash that SKIPPED (no generator, python or token) exits 0 as before, and the JSON says "skipped"
+#     rather than "in_sync" — the text could only say that in prose.
 json_mode() { # $1 status|dash|assets|packages
   command -v python3 >/dev/null || { echo "  --json needs python3 — not checked" >&2; return 2; }
   local d
@@ -1004,12 +1009,18 @@ PY
   return "$rc"
 }
 
-if [ "${2:-}" = "--json" ]; then
+# --json ANYWHERE in the arguments is either exactly `<read-only mode> --json` or refused before any mode
+# runs: `pull x --json` must never reach cmd_pull, which ignores extra arguments and writes the repo
+# (xreview #591 r1 #2).
+for _a in "$@"; do
+  [ "$_a" = "--json" ] || continue
   case "${1:-}" in
-    status|dash|assets|packages) rc=0; json_mode "$1" || rc=$?; exit "$rc" ;;
+    status|dash|assets|packages) [ "$#" -eq 2 ] && [ "${2:-}" = "--json" ] \
+      || die "--json takes no other arguments: $0 ${1} --json" ;;
     *) die "--json is for status | dash | assets | packages, not '${1:-}'" ;;
   esac
-fi
+  rc=0; json_mode "$1" || rc=$?; exit "$rc"
+done
 
 case "${1:-status}" in
   status) cmd_status ;;

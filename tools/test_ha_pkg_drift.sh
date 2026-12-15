@@ -15,7 +15,7 @@ base="${RUNNER_TEMP:-${TMPDIR:-$HOME/.cache}}"; mkdir -p "$base"
 live="$(mktemp -d -p "$base" ha-pkg-drift.XXXXXX)"; live2=""; stub=""
 # no `set -e` here, so a failed mktemp would leave $live empty and reset() would aim rm/cp at "/" (xreview #576 r1 #3)
 [ -n "$live" ] && [ -d "$live" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }
-jl=""; trap 'rm -rf "$live" "$live.out" "$live.err"; [ -n "$jl" ] && rm -rf -- "$jl"; [ -n "${sshstub:-}" ] && rm -rf -- "$sshstub"; [ -n "$live2" ] && rm -rf "$live2"; [ -n "$stub" ] && rm -rf "$stub"' EXIT
+jl=""; trap 'rm -rf "$live" "$live.out" "$live.err"; [ -n "$jl" ] && rm -rf -- "$jl"; [ -n "${sshstub:-}" ] && rm -rf -- "$sshstub"; [ -n "${gen:-}" ] && rm -rf -- "$gen"; [ -n "$live2" ] && rm -rf "$live2"; [ -n "$stub" ] && rm -rf "$stub"' EXIT
 pass=0; fail=0
 run() { HA_SSH=local HA_REMOTE_DIR="$1" "$SH" packages >"$live.out" 2>&1; echo $?; }
 runp() { PATH="$2:$PATH" HA_SSH=local HA_REMOTE_DIR="$1" "$SH" packages >"$live.out" 2>&1; echo $?; }   # with a stub dir first on PATH
@@ -145,8 +145,40 @@ if command -v jq >/dev/null; then
     '.mode == "status" and .packages.state == "in_sync" and .dash.state == "could_not_check" and .unverified == true'
   r=0; HA_SSH=local HA_REMOTE_DIR="$jl" "$SH" pull --json >"$live.out" 2>&1 || r=$?
   expect "--json on a writing mode is refused, nothing runs" 1 "$r" "is for status"
+  # A later --json must not slip past to a writing mode (xreview #591 r1 #2): refused, and the repo's packages
+  # are untouched (pull would have overwritten them from the scratch "live" side, which differs here).
+  printf '# would be pulled\n' >> "$jl/smol_bard.yaml"; before="$(git status --porcelain -- ha/packages)"
+  r=0; HA_SSH=local HA_REMOTE_DIR="$jl" "$SH" pull extra --json >"$live.out" 2>&1 || r=$?
+  [ "$r" = 1 ] && grep -q "is for status" "$live.out" && [ "$(git status --porcelain -- ha/packages)" = "$before" ] \
+    && { pass=$((pass+1)); printf '  ok   %s\n' "pull with a later --json is refused and writes nothing"; } \
+    || { fail=$((fail+1)); printf '  FAIL %s (rc %s)\n' "pull with a later --json is refused and writes nothing" "$r"; git restore -q -- ha/packages 2>/dev/null; }
+  jreset
+  r=0; HA_SSH=local HA_REMOTE_DIR="$jl" "$SH" status extra --json >"$live.out" 2>&1 || r=$?
+  expect "a read-only mode with --json and another argument is refused" 1 "$r" "takes no other arguments"
+
+  # dash: every generator exit code maps the same in JSON as in text, and a SKIPPED dash is never in_sync.
+  gen="$(mktemp -d -p "$base" ha-pkg-gen.XXXXXX)" && [ -d "$gen" ] || { echo "could not make a scratch dir" >&2; exit 2; }
+  printf 'import os, sys\nprint("stub generator")\nsys.exit(int(os.environ["STUB_RC"]))\n' > "$gen/gen.py"
+  for c in 0:in_sync 1:live_only_cards 2:could_not_check 3:dead_rows 5:uncovered_nodes 7:could_not_check; do
+    want="${c%%:*}"; st="${c#*:}"
+    t=0; STUB_RC=$want HA_TOKEN=not-a-token HA_DASH_GEN="$gen/gen.py" HA_SSH=local "$SH" dash >/dev/null 2>&1 || t=$?
+    jexpect "dash --json, generator exit $want: text exits $t, json says $st" "$t" \
+      "$(STUB_RC=$want HA_TOKEN=not-a-token HA_DASH_GEN="$gen/gen.py" jrun "$jl" dash)" ".rc == $want and .state == \"$st\""
+  done
+  jexpect "dash --json, no generator: 0 as text, but state skipped (never in_sync)" 0 \
+    "$(HA_TOKEN=not-a-token HA_DASH_GEN="$gen/none.py" jrun "$jl" dash)" '.state == "skipped"'
+  jexpect "status --json with a skipped dash is unverified" 0 \
+    "$(HA_TOKEN=not-a-token HA_DASH_GEN="$gen/none.py" jrun "$jl" status)" '.dash.state == "skipped" and .unverified == true'
+  jexpect "status --json with dead rows (3) is drift" 0 \
+    "$(STUB_RC=3 HA_TOKEN=not-a-token HA_DASH_GEN="$gen/gen.py" jrun "$jl" status)" '.dash.rc == 3 and .drift == true'
+  rm -rf -- "$gen"
+  # assets: the same exit code and verdict as text (here the theme/www live paths do not exist locally).
+  t=0; HA_SSH=local "$SH" assets >/dev/null 2>&1 || t=$?
+  jexpect "assets --json: exits $t as text does, state matches" "$t" "$(jrun "$jl" assets)" \
+    "(.rc == $t) and (.state == ({\"0\": \"in_sync\", \"1\": \"drift\"}[\"$t\"] // \"could_not_check\"))"
   rm -f "$live.err"; rm -rf -- "$jl"
 else
-  printf '  SKIP --json cases: jq not installed (UNTESTED, not passed)\n'
+  # A missing jq is a FAILURE, not a skip: these cases are the only proof --json can be wrong (xreview #591 r1 #6).
+  fail=$((fail+1)); printf '  FAIL --json cases: jq not installed, so they could not run (install jq)\n'
 fi
 printf '\n%d passed, %d failed\n' "$pass" "$fail"; [ "$fail" = 0 ]
