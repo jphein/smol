@@ -136,6 +136,15 @@ if command -v jq >/dev/null; then
   jreset
   jexpect "packages --json, unreachable: 2, could_not_check with the reason" 2 "$(jrun "$jl/nope" packages)" \
     '.state == "could_not_check" and (.messages | length) > 0'
+  # The generator itself: a missing module and an unknown flag are broken runs (2), never 1 (= drift).
+  # CI has no websockets; before this, the import failed with 1 and dash reported DRIFT (smol#591 CI).
+  shadow="$(mktemp -d -p "$base" ha-pkg-shadow.XXXXXX)" && [ -d "$shadow" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }
+  printf 'raise ImportError("shadowed for the test")\n' > "$shadow/websockets.py"
+  r=0; PYTHONPATH="$shadow" python3 ha/dashboard/build_control_room.py --check > "$live.out" 2>&1 || r=$?
+  expect "generator, websockets missing: 2, not 1 (drift)" 2 "$r" "cannot run"
+  r=0; python3 ha/dashboard/build_control_room.py --chek > "$live.out" 2>&1 || r=$?
+  expect "generator, unknown flag: 2, not 1 (drift)" 2 "$r" ""
+  rm -rf -- "$shadow"
   jexpect "dash --json, HA unreachable: 2, could_not_check (never in_sync)" 2 \
     "$(HA_TOKEN=not-a-token HA_WS_URI=ws://127.0.0.1:9/api/websocket jrun "$jl" dash)" \
     '.mode == "dash" and .state == "could_not_check" and (.report | length) > 0'

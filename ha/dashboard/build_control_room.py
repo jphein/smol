@@ -35,7 +35,13 @@
 # discovered, save rejected). A failed save used to exit 0, which is exactly the silence a hook
 # cannot see. 1 outranks 3 when both fire, so consumers that need the dead-row status read the
 # `DEAD ROWS · N` line rather than the exit code (ha_deploy.sh's post-push check does).
-import asyncio, json, os, re, ssl, subprocess, sys, hashlib, yaml, websockets
+import asyncio, json, os, re, ssl, subprocess, sys, hashlib
+# These two used to sit in the line above, outside the exit contract at the bottom: a missing module
+# exits 1, which IS "live-only drift". CI without websockets read a broken run as drift (smol#591).
+try:
+    import yaml, websockets
+except ImportError as _e:
+    print(f"cannot run: {_e}", file=sys.stderr); sys.exit(2)
 try:
     from defusedxml.minidom import parseString as xml_parse
 except ImportError:
@@ -49,7 +55,8 @@ CHECK="--check" in sys.argv[1:]
 FROM_WORKTREE="--from-worktree" in sys.argv[1:]
 _FLAGS=("--check","--from-worktree")
 _bad=[a for a in sys.argv[1:] if a not in _FLAGS]
-if _bad: sys.exit(f"unknown argument(s): {' '.join(_bad)} — flags are {' '.join(_FLAGS)}")
+if _bad:  # sys.exit(<str>) exits 1 = drift; a bad flag is a broken run (2)
+    print(f"unknown argument(s): {' '.join(_bad)} — flags are {' '.join(_FLAGS)}", file=sys.stderr); sys.exit(2)
 # The scaffold, the SVG and the pre-save backup are all opened by RELATIVE path, so the script
 # only ever worked when run from its own directory — README documented `python3
 # dashboard/build_control_room.py` from the repo root, which died on the scaffold open(). Anchor
