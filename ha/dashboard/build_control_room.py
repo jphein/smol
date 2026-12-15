@@ -62,7 +62,9 @@ if _bad:  # sys.exit(<str>) exits 1 = drift; a bad flag is a broken run (2)
 # dashboard/build_control_room.py` from the repo root, which died on the scaffold open(). Anchor
 # to __file__ so the documented invocation, ha_deploy.sh, and a hook all behave the same.
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
-URI=os.environ.get("HA_WS_URI","wss://ha.jphe.in/api/websocket"); TOKEN=os.environ["HA_TOKEN"]
+URI=os.environ.get("HA_WS_URI","wss://ha.jphe.in/api/websocket"); TOKEN=os.environ.get("HA_TOKEN","")
+if not TOKEN:  # os.environ["HA_TOKEN"] raised KeyError here, outside the exit contract: 1 = drift (xreview #591 r9)
+    print("cannot run: HA_TOKEN is not set", file=sys.stderr); sys.exit(2)
 # The Control Room lives on the dashboard titled "smol" (url_path `smol-mesh`) — that is the one
 # JP opens. It was hardcoded to "dashboard-dashboard" (the general "Dashboard"), so every run
 # rebuilt a COPY nobody looks at while the real one silently went stale: a #303 control added on

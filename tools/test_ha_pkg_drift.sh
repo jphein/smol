@@ -139,11 +139,19 @@ if command -v jq >/dev/null; then
   # The generator itself: a missing module and an unknown flag are broken runs (2), never 1 (= drift).
   # CI has no websockets; before this, the import failed with 1 and dash reported DRIFT (smol#591 CI).
   shadow="$(mktemp -d -p "$base" ha-pkg-shadow.XXXXXX)" && [ -d "$shadow" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }
-  printf 'raise ImportError("shadowed for the test")\n' > "$shadow/websockets.py"
-  r=0; PYTHONPATH="$shadow" python3 ha/dashboard/build_control_room.py --check > "$live.out" 2>&1 || r=$?
-  expect "generator, websockets missing: 2, not 1 (drift)" 2 "$r" "cannot run"
-  r=0; python3 ha/dashboard/build_control_room.py --chek > "$live.out" 2>&1 || r=$?
-  expect "generator, unknown flag: 2, not 1 (drift)" 2 "$r" ""
+  # Each case names the failure it injects and greps for it, so an earlier failure cannot pass it (r9 #2, #3):
+  # $shadow/ok holds empty stand-ins for yaml and websockets, so the import passes on any runner;
+  # $shadow/bad adds a websockets that raises.
+  mkdir -p "$shadow/ok" "$shadow/bad" && : > "$shadow/ok/yaml.py" && : > "$shadow/ok/websockets.py" \
+    && : > "$shadow/bad/yaml.py" && printf 'raise ImportError("shadowed for the test")\n' > "$shadow/bad/websockets.py" \
+    || { echo "could not write the shadow modules" >&2; exit 2; }
+  gen() { ( cd ha/dashboard && env -u HA_TOKEN PYTHONPATH="$1" ${2:+HA_TOKEN="$2"} python3 -B build_control_room.py "${@:3}" ) > "$live.out" 2>&1; }
+  r=0; gen "$shadow/bad" tok --check || r=$?
+  expect "generator, websockets missing: 2, not 1 (drift)" 2 "$r" "shadowed for the test"
+  r=0; gen "$shadow/ok" tok --chek || r=$?
+  expect "generator, unknown flag: 2, not 1 (drift)" 2 "$r" "unknown argument(s): --chek"
+  r=0; gen "$shadow/ok" "" --check || r=$?
+  expect "generator, HA_TOKEN unset: 2, not 1 (drift)" 2 "$r" "HA_TOKEN is not set"
   rm -rf -- "$shadow"
   jexpect "dash --json, HA unreachable: 2, could_not_check (never in_sync)" 2 \
     "$(HA_TOKEN=not-a-token HA_WS_URI=ws://127.0.0.1:9/api/websocket jrun "$jl" dash)" \
