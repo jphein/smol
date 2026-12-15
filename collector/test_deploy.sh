@@ -26,8 +26,10 @@ cat > "$T/stub/systemctl" <<'EOF'
 #!/bin/sh
 case "$*" in
   *"-p MainPID --value"*) cat "$HOME/pid" ;;
-  *"-p ExecStart"*) echo "ExecStart={ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 c.py --status-port 9998 --status-host 127.0.0.1 ; }" ;;
-  *restart*) [ -n "${STUB_KEEP_PID:-}" ] || echo $(( $(cat "$HOME/pid") + 1 )) > "$HOME/pid" ;;
+  *"-p ExecStart"*) f="$HOME/smol-collector/collector.py"; [ -z "${STUB_EXEC_OTHER:-}" ] || f="$HOME/smol-collector/old.py"
+                    echo "ExecStart={ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 $f --status-port 9998 --status-host 127.0.0.1 ; }" ;;
+  *restart*) [ -z "${STUB_RESTART_FAIL:-}" ] || exit 2
+             [ -n "${STUB_KEEP_PID:-}" ] || echo $(( $(cat "$HOME/pid") + 1 )) > "$HOME/pid" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -36,7 +38,17 @@ cat > "$T/stub/curl" <<'EOF'
 h=${STUB_HASH:-$(cat "$HOME/smol-collector/collector.hash")}; p=${STUB_PID:-$(cat "$HOME/pid")}
 printf '{"hash": "%s", "pid": %s}\n' "$h" "$p"
 EOF
-chmod 755 "$T/stub/ssh" "$T/stub/systemctl" "$T/stub/curl"
+cat > "$T/stub/ps" <<'EOF'
+#!/bin/sh
+f="$HOME/smol-collector/collector.py"; [ -z "${STUB_PS_OTHER:-}" ] || f="$HOME/smol-collector/old.py"
+echo "/usr/bin/python3 $f --port 9999 --status-port 9998"
+EOF
+cat > "$T/stub/base64" <<'EOF'
+#!/bin/sh
+[ "${1:-}" = -d ] && [ -n "${STUB_B64_FAIL:-}" ] && exit 1
+exec /usr/bin/base64 "$@"
+EOF
+chmod 755 "$T/stub/ssh" "$T/stub/systemctl" "$T/stub/curl" "$T/stub/ps" "$T/stub/base64"
 cp "$here/deploy.sh" "$here/collector.py" "$T/repo/collector/"
 git -C "$T/repo" init -q && git -C "$T/repo" add collector && git -C "$T/repo" -c user.name=t -c user.email=t@t commit -qm c \
   || { echo "could not make the scratch repo" >&2; exit 2; }
@@ -62,7 +74,22 @@ b=$(ls -d "$L"/backup-* 2>/dev/null | head -1)
 [ -z "$(ls -A "$L" | grep '^\.collector\.py\.')" ] && ok "deploy: no staging file left" || no "deploy: staging left"
 
 fresh; r=$(run STUB_HASH=deadbee)
-[ "$r" = 1 ] && grep -q "NOT VERIFIED" "$T/out" && grep -q "Rollback: copy .*backup-" "$T/out" && ok "a stale hash is NOT VERIFIED (1), the backup named" || no "stale hash (rc $r)"
+[ "$r" = 1 ] && grep -q "NOT VERIFIED" "$T/out" && grep -q "Undo: sh .*backup-.*/rollback.sh" "$T/out" && ok "a stale hash is NOT VERIFIED (1), the rollback named" || no "stale hash (rc $r)"
+# rollback.sh restores exactly the old state (old file and old stamp)
+b=$(ls -d "$L"/backup-* | head -1); env HOME="$T/home" PATH="$T/stub:$PATH" sh "$b/rollback.sh" > "$T/out" 2>&1
+unchanged && ok "rollback.sh restores the old collector.py and collector.hash" || no "rollback (stamped)"
+# an install with NO earlier stamp: the rollback must remove the new one, not leave it labelling the old code (r2 #4)
+fresh; rm "$L/collector.hash"; r=$(run STUB_HASH=deadbee)
+b=$(ls -d "$L"/backup-* | head -1); env HOME="$T/home" PATH="$T/stub:$PATH" sh "$b/rollback.sh" > "$T/out" 2>&1
+[ "$r" = 1 ] && grep -qx 'OLD = 1' "$L/collector.py" && [ ! -e "$L/collector.hash" ] && ok "rollback from an unstamped install removes the new stamp" || no "rollback (unstamped, rc $r)"
+fresh; r=$(run STUB_PS_OTHER=1)
+[ "$r" = 1 ] && grep -q "is not running" "$T/out" && ok "the right hash and pid from a process NOT running collector.py is NOT VERIFIED (1)" || no "ps other (rc $r)"
+fresh; r=$(run STUB_EXEC_OTHER=1)
+[ "$r" = 2 ] && grep -q "ExecStart does not run" "$T/out" && unchanged && ok "a unit that runs another file is refused (2), nothing changed" || no "exec other (rc $r)"
+fresh; r=$(run STUB_RESTART_FAIL=1)
+[ "$r" = 1 ] && grep -q "restart failed" "$T/out" && ! grep -qx 'OLD = 1' "$L/collector.py" && ok "a failed restart AFTER the swap is 1 (swapped), never 2" || no "restart fail (rc $r)"
+fresh; r=$(run STUB_B64_FAIL=1)
+[ "$r" = 2 ] && grep -q "cannot decode" "$T/out" && unchanged && ok "a failed decode on the host is 2, never a false 0" || no "b64 (rc $r)"
 fresh; r=$(run STUB_PID=100)
 [ "$r" = 1 ] && ok "the right hash from the OLD pid is NOT VERIFIED (1)" || no "old pid (rc $r)"
 fresh; r=$(run STUB_KEEP_PID=1)
@@ -76,6 +103,10 @@ fresh; r=$(run COLLECTOR_STATUS_PORT='9998;touch x')
 [ "$r" = 2 ] && unchanged && ok "a non-numeric port is refused (2) before any ssh" || no "port (rc $r)"
 fresh; r=$(run COLLECTOR_HOST='-oProxyCommand=x')
 [ "$r" = 2 ] && unchanged && ok "a host that reads as an ssh option is refused (2)" || no "host (rc $r)"
+fresh; r=$(run COLLECTOR_VERIFY_S=008)
+[ "$r" = 2 ] && unchanged && ok "a deadline with a leading zero (octal) is refused (2)" || no "verify 008 (rc $r)"
+fresh; r=$(run COLLECTOR_STATUS_PORT=09998)
+[ "$r" = 2 ] && unchanged && ok "a port with a leading zero is refused (2)" || no "port 09998 (rc $r)"
 
 fresh; r=$(run STUB_TRUNC=100)
 [ "$r" = 2 ] && grep -q "transfer md5" "$T/out" && unchanged && ok "a truncated transfer is refused (2), nothing changed, no staging left" || no "truncated (rc $r)"
