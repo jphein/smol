@@ -1,5 +1,13 @@
 # smol relay collector
 
+> **RETIRED on disks, 2026-12-15 09:31 PST** (Sen's go, Flow 172771ca). smol v2 sends telemetry over MQTT
+> (`ha/README.md`), so no firmware sends UDP here. From at least 2026-12-01 every datagram the collector logged
+> was a TP-Link Kasa discovery broadcast (`{"system":{"get_sysinfo":{}}}`, XOR "autokey") to the same
+> port, 9999, never relay telemetry. Retired as follows: the `smol-collector` user unit is stopped and disabled;
+> `collector.jsonl` and `collector.jsonl.1` were moved to `*.archived-20261215` and kept; `collector.py`, its
+> `collector.hash` (08408d4, smol#592) and the unit file stay in `~/smol-collector/`. **Rollback:**
+> `ssh disks 'systemctl --user enable --now smol-collector'`. The code below stays as the v1 fallback.
+
 The LAN-side receiver for smol's **ESP-NOW → internet relay bridge** (issue #3).
 A smol **gateway** node (in WiFi range) reassembles a far **leaf** node's short
 telemetry and, on a periodic *flush burst*, UDP-sends it here. This turns the
@@ -122,7 +130,7 @@ Open the UDP port if a firewall is in the way (e.g. `9999/udp`). The status port
 binds localhost by default (view via `ssh <host> curl localhost:<status-port>`);
 only pass `--status-host 0.0.0.0` if you truly want it LAN-visible.
 
-**Live deploy:** running on **disks** as a *user* service (`~/.config/systemd/user/
+**Live deploy (retired 2026-12-15, see the top):** ran on **disks** as a *user* service (`~/.config/systemd/user/
 smol-collector.service`, linger enabled → survives reboot, no sudo) at
 `10.0.11.117:9999`. Redeploy with `collector/deploy.sh` (from a clean checkout; `--dry-run` first).
 It works in one ssh session and holds `~/smol-collector/.deploy.lock` for all of it:

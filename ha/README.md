@@ -652,6 +652,11 @@ this doc must agree — spec v2):
 
 ## Collector retirement checklist (POST-hardware-verify only — not now)
 
+> **Done 2026-12-15 09:31 PST** (Sen's go, Flow 172771ca): steps 2 and 3 were run (unit stopped and disabled,
+> both JSONL files archived as `*.archived-20261215`). Step 4 (removing the dir and unit) was skipped on purpose,
+> so rollback is one `systemctl --user enable --now smol-collector`. The collector had received no relay
+> datagram since at least 12-01, only Kasa discovery broadcasts on :9999.
+
 The Python UDP collector on **disks** (`~/Projects/smol/collector/`, running as the
 `smol-collector` user service at `10.0.11.117:9999`) is **replaced** by the MQTT
 burst. Retire it only after the firmware's MQTT path is flashed and verified:
