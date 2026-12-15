@@ -15,7 +15,7 @@ base="${RUNNER_TEMP:-${TMPDIR:-$HOME/.cache}}"; mkdir -p "$base"
 live="$(mktemp -d -p "$base" ha-pkg-drift.XXXXXX)"; live2=""; stub=""
 # no `set -e` here, so a failed mktemp would leave $live empty and reset() would aim rm/cp at "/" (xreview #576 r1 #3)
 [ -n "$live" ] && [ -d "$live" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }
-trap 'rm -rf "$live" "$live.out"; [ -n "$live2" ] && rm -rf "$live2"; [ -n "$stub" ] && rm -rf "$stub"' EXIT
+jl=""; trap 'rm -rf "$live" "$live.out" "$live.err"; [ -n "$jl" ] && rm -rf -- "$jl"; [ -n "${sshstub:-}" ] && rm -rf -- "$sshstub"; [ -n "$live2" ] && rm -rf "$live2"; [ -n "$stub" ] && rm -rf "$stub"' EXIT
 pass=0; fail=0
 run() { HA_SSH=local HA_REMOTE_DIR="$1" "$SH" packages >"$live.out" 2>&1; echo $?; }
 runp() { PATH="$2:$PATH" HA_SSH=local HA_REMOTE_DIR="$1" "$SH" packages >"$live.out" 2>&1; echo $?; }   # with a stub dir first on PATH
@@ -105,4 +105,48 @@ rm -f "$stub/mktemp" "$live2/.c"
 printf '#!/bin/sh\nif [ "$PWD" = "%s" ]; then echo 4; exit 1; fi\nexec /usr/bin/wc "$@"\n' "$live2" > "$stub/wc"; chmod 700 "$stub/wc"
                                            expect "a wc that prints a count and then fails is 2"  2 "$(runp "$live2" "$stub")" "could not count"
 rm -f "$stub/wc"
+# --- --json (#581): the same verdicts as one object, the same exit codes ------------------------
+if command -v jq >/dev/null; then
+  jrun() { HA_SSH=local HA_REMOTE_DIR="$1" "$SH" "$2" --json >"$live.out" 2>"$live.err"; echo $?; }
+  jexpect() { # $1 name, $2 want rc, $3 got rc, $4 jq filter that must be true on stdout
+    if [ "$3" = "$2" ] && jq -e "$4" "$live.out" >/dev/null 2>&1; then pass=$((pass+1)); printf '  ok   %s\n' "$1"
+    else fail=$((fail+1)); printf '  FAIL %s (rc %s, want %s)\n' "$1" "$3" "$2"; sed 's/^/       /' "$live.out" "$live.err" | head -12; fi
+  }
+  # A directory of its own: the cases above leave names with newlines and a dotfile in $live that reset's
+  # `*.yaml` glob does not remove, and those are (correctly) refusals here.
+  jl="$(mktemp -d -p "$base" ha-pkg-json.XXXXXX)" && [ -d "$jl" ] || { echo "could not make a scratch dir" >&2; exit 2; }
+  jreset() { rm -rf -- "$jl" && mkdir "$jl" && cp ha/packages/*.yaml "$jl/"; }
+  jreset
+  npk="$(ls ha/packages/*.yaml | wc -l)"
+  jexpect "packages --json, in sync: 0, every package in_sync" 0 "$(jrun "$jl" packages)" \
+    ".mode == \"packages\" and .state == \"in_sync\" and (.packages | length) == $npk and all(.packages[]; .state == \"in_sync\")"
+  # THROUGH ssh, not HA_SSH=local: a stub ssh that drains its stdin the way the real one does, then runs the
+  # command here. Without rsh's </dev/null the first `cat` ate the loop's package list (live, 2026-12-15), and
+  # HA_SSH=local could never show it because `sh -c` does not read stdin.
+  sshstub="$(mktemp -d -p "$base" ha-pkg-ssh.XXXXXX)" && [ -d "$sshstub" ] || { echo "could not make a scratch dir" >&2; exit 2; }
+  printf '#!/bin/sh\ncat > /dev/null\nfor a; do last="$a"; done\nexec sh -c "$last"\n' > "$sshstub/ssh"; chmod 700 "$sshstub/ssh"
+  r=0; PATH="$sshstub:$PATH" HA_SSH=stubhost HA_REMOTE_DIR="$jl" "$SH" packages --json < /dev/null >"$live.out" 2>"$live.err" || r=$?
+  jexpect "packages --json over ssh: all $npk packages compared, none skipped by an ssh eating stdin" 0 "$r" \
+    "(.packages | length) == $npk and all(.packages[]; .state == \"in_sync\")"
+  rm -rf -- "$sshstub"
+  printf '# drift\n' >> "$jl/smol_bard.yaml"; rm -f "$jl/smol_notify.yaml"; printf 'x: 1\n' > "$jl/smol_extra.yaml"
+  jexpect "packages --json, drift: 1, differs + missing + live-only named" 1 "$(jrun "$jl" packages)" \
+    '.state == "drift" and any(.packages[]; .name == "smol_bard.yaml" and .state == "differs" and .live_only_lines == 1)
+     and any(.packages[]; .name == "smol_notify.yaml" and .state == "missing_on_live")
+     and any(.packages[]; .name == "smol_extra.yaml" and .state == "live_only")'
+  jreset
+  jexpect "packages --json, unreachable: 2, could_not_check with the reason" 2 "$(jrun "$jl/nope" packages)" \
+    '.state == "could_not_check" and (.messages | length) > 0'
+  jexpect "dash --json, HA unreachable: 2, could_not_check (never in_sync)" 2 \
+    "$(HA_TOKEN=not-a-token HA_WS_URI=ws://127.0.0.1:9/api/websocket jrun "$jl" dash)" \
+    '.mode == "dash" and .state == "could_not_check" and (.report | length) > 0'
+  jexpect "status --json: 0, packages in sync but dash unreachable is unverified, not clean" 0 \
+    "$(HA_TOKEN=not-a-token HA_WS_URI=ws://127.0.0.1:9/api/websocket jrun "$jl" status)" \
+    '.mode == "status" and .packages.state == "in_sync" and .dash.state == "could_not_check" and .unverified == true'
+  r=0; HA_SSH=local HA_REMOTE_DIR="$jl" "$SH" pull --json >"$live.out" 2>&1 || r=$?
+  expect "--json on a writing mode is refused, nothing runs" 1 "$r" "is for status"
+  rm -f "$live.err"; rm -rf -- "$jl"
+else
+  printf '  SKIP --json cases: jq not installed (UNTESTED, not passed)\n'
+fi
 printf '\n%d passed, %d failed\n' "$pass" "$fail"; [ "$fail" = 0 ]

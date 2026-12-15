@@ -19,6 +19,7 @@
 #   ./tools/ha_deploy.sh push --all      # every differing package (required if >1)
 #   ./tools/ha_deploy.sh push --from-worktree   # push uncommitted state on purpose
 #   ./tools/ha_deploy.sh push --dry-run
+#   ./tools/ha_deploy.sh <status|dash|assets|packages> --json   # one JSON object (#581); see json_mode
 #
 # `push` RE-CHECKS THE DASHBOARD AFTERWARDS (#333). A push adds and removes entities; the Lovelace
 # view wires entities by id, so a removal turns its card into a dead row — and every pre-flight gate
@@ -190,7 +191,12 @@ packages() { # repo package basenames, sorted
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # POSIX single-quote escaping: safe for sh here and over ssh (review of #576 / #580)
 
 rsh() { # $1 command -> run it where the live packages are. HA_SSH=local runs it here (test harness only).
-  if [ "$HA_SSH" = local ]; then sh -c "$1"; else ssh "${SSH_OPTS[@]}" "$HA_SSH" "$1"; fi
+  # stdin is /dev/null on BOTH branches. ssh reads its stdin to forward it, so inside cmd_packages'
+  # `while read … <<< "$pkgs"` loop the first `rsh cat` swallowed the rest of the list: against the real VM
+  # `packages` compared smol_bard.yaml and silently skipped the other three (found 2026-12-15 while adding
+  # --json, #581; the HA_SSH=local harness could not see it, as `sh -c` never reads stdin). No caller feeds
+  # rsh on stdin: push writes through its own ssh calls.
+  if [ "$HA_SSH" = local ]; then sh -c "$1" < /dev/null; else ssh "${SSH_OPTS[@]}" "$HA_SSH" "$1" < /dev/null; fi
 }
 
 fetch_remote() { # $1 basename -> stdout, empty on any failure (status/diff only; `packages` fetches itself)
@@ -906,6 +912,104 @@ cmd_push() {
     esac
   fi
 }
+
+# --- --json (#581) ---------------------------------------------------------------------------
+# One JSON object on stdout for the four read-only checks, built from the SAME exit-coded functions
+# the text modes use (nothing here re-implements a comparison), so the JSON cannot say "in sync" where
+# the text would not. Exit codes are the text modes' own: packages/assets 0 · 1 · 2, dash 0 · 1 · 2 ·
+# 3 · 5, status always 0 (read `drift` and `unverified`). One deliberate difference: `status --json`
+# takes its package verdicts from `packages` (#575), which says 2 where text `status` reads a fetch
+# failure as MISSING. A dash that SKIPPED (no generator, python or token) exits 0 as before, and the
+# JSON says "skipped" rather than "in_sync" — the text could only say that in prose.
+json_mode() { # $1 status|dash|assets|packages
+  command -v python3 >/dev/null || { echo "  --json needs python3 — not checked" >&2; return 2; }
+  local d
+  d="$(mktemp -d -p "${TMPDIR:-$HOME/.cache}" ha-json.XXXXXX)" && [ -d "$d" ] || {
+    echo "  could not create a scratch dir under ${TMPDIR:-$HOME/.cache} — not checked" >&2; return 2; }
+  # No RETURN trap of our own: cmd_packages/cmd_status set one that OUTLIVES them (bash RETURN traps are
+  # global), and it would fire again when json_mode returns, with their local `tmp` unbound under set -u
+  # (exit 1). So each call clears it, and the scratch dir is removed explicitly below.
+  local prc=- drc=- arc=-
+  case "$1" in
+    packages|status) prc=0; cmd_packages > "$d/packages" 2>&1 || prc=$?; trap - RETURN ;;
+  esac
+  case "$1" in
+    dash|status) drc=0; cmd_dash > "$d/dash" 2>&1 || drc=$?; trap - RETURN ;;
+  esac
+  case "$1" in
+    assets|status) arc=0; cmd_assets > "$d/assets" 2>&1 || arc=$?; trap - RETURN ;;
+  esac
+  local rc=0
+  python3 - "$1" "$d" "$prc" "$drc" "$arc" <<'PY' || rc=$?
+import json, os, re, sys
+mode, d, prc, drc, arc = sys.argv[1:6]
+
+def lines(name):
+    try:
+        with open(os.path.join(d, name), encoding="utf-8", errors="replace") as f:
+            return [l.rstrip("\n") for l in f]
+    except OSError:
+        return []
+
+def body(ls):  # the report lines, de-indented; blank lines dropped
+    return [l[2:] if l.startswith("  ") else l for l in ls if l.strip()]
+
+STATE = {0: "in_sync", 1: "drift", 2: "could_not_check"}
+DASH = {0: "in_sync", 1: "live_only_cards", 2: "could_not_check", 3: "dead_rows", 5: "uncovered_nodes"}
+PKG = re.compile(r"^  (.+?)\s+(in sync|MISSING on live|DIFFERS  \(repo-only lines: (\d+), live-only lines: (\d+)\))$")
+LIVE_ONLY = re.compile(r"^  LIVE-ONLY (.+)$")
+
+def packages():
+    rc, items, other = int(prc), [], []
+    for l in lines("packages"):
+        lo, m = LIVE_ONLY.match(l), PKG.match(l)
+        if lo:
+            items.append({"name": lo.group(1), "state": "live_only"})
+        elif m:
+            st = {"in sync": "in_sync", "MISSING on live": "missing_on_live"}.get(m.group(2), "differs")
+            it = {"name": m.group(1), "state": st}
+            if st == "differs":
+                it.update(repo_only_lines=int(m.group(3)), live_only_lines=int(m.group(4)))
+            items.append(it)
+        elif l.strip():
+            other.append(l.strip())
+    return {"rc": rc, "state": STATE.get(rc, "could_not_check"), "packages": items, "messages": other}
+
+def dash():
+    rc, ls = int(drc), lines("dash")
+    skipped = rc == 0 and any(l.rstrip().endswith("— skipped") for l in ls)
+    return {"rc": rc, "state": "skipped" if skipped else DASH.get(rc, "could_not_check"), "report": body(ls[1:])}
+
+def assets():
+    rc = int(arc)
+    return {"rc": rc, "state": STATE.get(rc, "could_not_check"), "report": body(lines("assets"))}
+
+if mode == "packages":
+    out, code = dict(mode=mode, **packages()), int(prc)
+elif mode == "dash":
+    out, code = dict(mode=mode, **dash()), int(drc)
+elif mode == "assets":
+    out, code = dict(mode=mode, **assets()), int(arc)
+else:
+    p, da, a = packages(), dash(), assets()
+    rcs = (p["rc"], da["rc"], a["rc"])
+    out = {"mode": "status", "packages": p, "dash": da, "assets": a,
+           "drift": any(r in (1, 3, 5) for r in rcs),
+           "unverified": any(r not in (0, 1, 3, 5) for r in rcs) or da["state"] == "skipped"}
+    code = 0
+print(json.dumps(out, indent=1))
+sys.exit(code)
+PY
+  rm -rf -- "$d"
+  return "$rc"
+}
+
+if [ "${2:-}" = "--json" ]; then
+  case "${1:-}" in
+    status|dash|assets|packages) rc=0; json_mode "$1" || rc=$?; exit "$rc" ;;
+    *) die "--json is for status | dash | assets | packages, not '${1:-}'" ;;
+  esac
+fi
 
 case "${1:-status}" in
   status) cmd_status ;;
