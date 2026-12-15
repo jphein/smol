@@ -190,6 +190,15 @@ if command -v jq >/dev/null; then
   jexpect "assets, ssh unreachable: 2 in JSON (text $t), could_not_check" 2 "$r" '.state == "could_not_check"'
   [ "$t" = 2 ] && { pass=$((pass+1)); printf '  ok   %s\n' "assets text, ssh unreachable: 2, never drift"; } \
     || { fail=$((fail+1)); printf '  FAIL %s (rc %s)\n' "assets text, ssh unreachable: 2, never drift" "$t"; }
+  # Not only ssh's own 255: no md5sum on the far side (127) and an unreadable file (md5sum fails, mapped to 3)
+  # are "could not check" too, never "MISSING" (xreview #591 r3 #1).
+  for code in 127 3; do
+    printf '#!/bin/sh\nexit %s\n' "$code" > "$sshdown/ssh"; chmod 700 "$sshdown/ssh"
+    t=0; PATH="$sshdown:$PATH" HA_SSH=stubhost "$SH" assets < /dev/null >/dev/null 2>&1 || t=$?
+    [ "$t" = 2 ] && { pass=$((pass+1)); printf '  ok   %s\n' "assets, far side exits $code: 2, never drift"; } \
+      || { fail=$((fail+1)); printf '  FAIL %s (rc %s)\n' "assets, far side exits $code: 2, never drift" "$t"; }
+  done
+  printf '#!/bin/sh\nexit 255\n' > "$sshdown/ssh"; chmod 700 "$sshdown/ssh"
   r=0; PATH="$sshdown:$PATH" HA_SSH=stubhost HA_TOKEN=not-a-token HA_DASH_GEN=/nonexistent/gen.py "$SH" status --json \
     < /dev/null >"$live.out" 2>"$live.err" || r=$?
   jexpect "status --json, ssh unreachable: unverified, assets could_not_check" 0 "$r" \

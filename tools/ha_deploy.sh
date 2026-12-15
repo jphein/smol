@@ -303,14 +303,17 @@ asset_fields() { # $1 manifest entry -> sets REPO_P / LIVE_P / RELOAD_A in the c
 assets_live_md5() { # -> "<md5>  <live path>" for those that EXIST live (absent = no line)
   local -a lp=(); local e
   for e in "${ASSETS[@]}"; do asset_fields "$e"; lp+=("$LIVE_P"); done
-  # One round trip for all of them. A missing file simply produces no line, which is precisely
-  # the MISSING signal — `md5sum` on an absent path is an error, not an empty hash, so md5sum's own
-  # exit 1 is expected. ssh's OWN failure (unreachable, refused, auth) is 255, and that is "could not
-  # check" (2): a blanket `|| true` here once turned an unreachable VM into "every asset MISSING", i.e.
-  # verified drift (xreview #591 r2 #1). stdin is /dev/null for the same reason as rsh.
-  local out rc=0
-  out="$(ssh "${SSH_OPTS[@]}" "$HA_SSH" "md5sum ${lp[*]} 2>/dev/null" < /dev/null)" || rc=$?
-  [ "$rc" -eq 255 ] && return 2
+  # One round trip for all of them. ABSENCE is decided on the remote side, by `[ -e ]`: an absent path is
+  # skipped and simply produces no line, which is precisely the MISSING signal. Every other outcome must
+  # be a hash, so ANY nonzero exit is "could not check" (2): ssh's own failure (255), no md5sum (127), a
+  # path that exists but cannot be read (md5sum 1, mapped to 3). Before, a blanket `|| true` turned an
+  # unreachable VM into "every asset MISSING", i.e. verified drift (xreview #591 r2 #1, r3 #1).
+  # stdin is /dev/null for the same reason as rsh.
+  local cmd="for p in" x out rc=0
+  for x in "${lp[@]}"; do cmd="$cmd $(q "$x")"; done
+  cmd="$cmd; do [ -e \"\$p\" ] || continue; md5sum \"\$p\" || exit 3; done"
+  out="$(ssh "${SSH_OPTS[@]}" "$HA_SSH" "$cmd" < /dev/null)" || rc=$?
+  [ "$rc" -eq 0 ] || return 2
   printf '%s\n' "$out"
 }
 
