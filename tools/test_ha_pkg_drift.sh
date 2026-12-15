@@ -47,6 +47,13 @@ reset; echo "x: 1" > "$live/other.yaml"; echo "x: 1" > "$live/smol_extra.yaml"
                                            expect "a live-only smol* beside a shared one is still drift"  1 "$(run "$live")" "LIVE-ONLY smol_extra.yaml"
                                            expect "  ... and the shared one is still counted"  1 "$(run "$live")" "shared: 1 live package(s)"
 reset;                                     expect "in sync reports shared: 0"  0 "$(run "$live")" "shared: 0 live package(s)"
+# xreview #593 r1 #4: a shared file never masks a missing or different smol package; ownership needs no underscore
+reset; echo "x: 1" > "$live/other.yaml"; rm "$live/smol_bard.yaml"
+                                           expect "a shared file beside a missing smol package is still drift"  1 "$(run "$live")" "smol_bard.yaml *MISSING"
+reset; echo "x: 1" > "$live/other.yaml"; echo "# live edit" >> "$live/smol_mesh.yaml"
+                                           expect "a shared file beside a differing smol package is still drift"  1 "$(run "$live")" "smol_mesh.yaml *DIFFERS"
+reset; echo "x: 1" > "$live/smolExtra.yaml"
+                                           expect "a live-only smolExtra.yaml (no underscore) is smol's: drift"  1 "$(run "$live")" "LIVE-ONLY smolExtra.yaml"
 reset; : > "$live/smol_bard.yaml"; empty="$(mktemp -d -p "$base" ha-pkg-empty.XXXXXX)" && [ -d "$empty" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }; cp "$live"/*.yaml "$empty/"
        : > "$empty/smol_bard.yaml"
                                            expect "two identical empty files are in sync (not MISSING)" 0 "$(HA_LOCAL_DIR=$empty run "$live")"
@@ -144,6 +151,14 @@ if command -v jq >/dev/null; then
   jexpect "packages --json, shared only: 0, in_sync, shared_live 2, nothing live_only" 0 "$(jrun "$jl" packages)" \
     '.state == "in_sync" and .shared_live == 2 and all(.packages[]; .state == "in_sync")'
   jreset
+  jexpect "packages --json, in sync: shared_live is 0, not null" 0 "$(jrun "$jl" packages)" '.shared_live == 0'
+  printf 'x: 1\n' > "$jl/other.yaml"; printf 'x: 1\n' > "$jl/smol_extra.yaml"
+  jexpect "packages --json, drift beside a shared file: 1, live_only named, shared_live 1" 1 "$(jrun "$jl" packages)" \
+    '.state == "drift" and .shared_live == 1 and any(.packages[]; .name == "smol_extra.yaml" and .state == "live_only")
+     and all(.packages[]; .name != "other.yaml")'
+  jreset
+  jexpect "packages --json, unreachable: shared_live is null (never a count it did not make)" 2 "$(jrun "$jl/nope" packages)" \
+    '.shared_live == null'
   jexpect "packages --json, unreachable: 2, could_not_check with the reason" 2 "$(jrun "$jl/nope" packages)" \
     '.state == "could_not_check" and (.messages | length) > 0'
   # The generator itself: a missing module and an unknown flag are broken runs (2), never 1 (= drift).
