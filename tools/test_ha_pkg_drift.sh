@@ -203,7 +203,9 @@ if command -v jq >/dev/null; then
   loop="$(sed -n '/^assets_live_md5() {/,/^}/p' "$SH")"
   defs="$(grep -E '^q\(\) \{' "$SH"; sed -n '/^asset_fields() {/,/^}/p' "$SH")"   # the script's own, not copies
   if [ -n "$loop" ] && [ "$(id -u)" != 0 ]; then
-    ad="$(mktemp -d -p "$base" ha-pkg-assets.XXXXXX)"; mkdir -p "$ad/open" "$ad/shut/inner"; echo x > "$ad/open/here"
+    ad="$(mktemp -d -p "$base" ha-pkg-assets.XXXXXX)" && [ -d "$ad" ] && mkdir -p "$ad/open" "$ad/shut/inner" \
+      || { echo "could not make the assets scratch tree under $base" >&2; exit 2; }
+    echo x > "$ad/open/here"
     ln -s "$ad/shut/inner" "$ad/open/link"; ln -s "$ad/open/never" "$ad/open/dangling"
     chmod 000 "$ad/shut"
     tst() { # $1 path -> exit code of assets_live_md5 for that one path, via the draining ssh stub
