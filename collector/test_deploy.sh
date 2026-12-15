@@ -21,6 +21,8 @@ cat > "$T/stub/ssh" <<'EOF'
 n=0; while [ $# -gt 1 ]; do case "$1" in -o) shift 2 ;; -n) n=1; shift ;; -*) shift ;; *) shift; break ;; esac; done
 [ "$n" = 1 ] && exec < /dev/null   # like ssh -n: the command reads nothing (the dry-run probe)
 [ "$n" = 1 ] && [ -n "${STUB_PROBE_SLEEP:-}" ] && sleep "$STUB_PROBE_SLEEP"   # a slow probe, to signal into
+# the deploy session (not -n): say it started, then wait, so the test can signal the LOCAL deploy.sh inside it
+[ "$n" = 0 ] && [ -n "${STUB_SESSION_SLEEP:-}" ] && { : > "$FAKE_HOME/session-started"; sleep "$STUB_SESSION_SLEEP"; }
 if [ -n "${STUB_TRUNC:-}" ] && [ "$n" = 0 ]; then head -c "$STUB_TRUNC" | HOME="$FAKE_HOME" exec sh -c "$1"; fi
 HOME="$FAKE_HOME" exec sh -c "$1"
 EOF
@@ -126,6 +128,10 @@ fresh; r=$(run STUB_EXEC_A0=/opt/bin/python3.wrapper)
 [ "$r" = 2 ] && grep -q "ExecStart does not run" "$T/out" && unchanged && ok "a unit whose program is python3.wrapper is refused (2)" || no "exec wrapper (rc $r)"
 fresh; r=$(run STUB_EXEC_PATH=/usr/bin/other)
 [ "$r" = 2 ] && grep -q "ExecStart runs '/usr/bin/other'" "$T/out" && unchanged && ok "a unit whose path= is not its argv[0] is refused (2)" || no "exec path (rc $r)"
+fresh; r=$(run STUB_EXEC_A0=python3)
+[ "$r" = 2 ] && grep -q "ExecStart does not run" "$T/out" && unchanged && ok "a unit whose program is a bare python3 (PATH lookup) is refused (2)" || no "exec bare (rc $r)"
+fresh; r=$(run STUB_PS_A0=python3)
+[ "$r" = 1 ] && grep -q "is not running" "$T/out" && ok "a process whose program is a bare python3 is NOT VERIFIED (1)" || no "ps bare (rc $r)"
 fresh; r=$(run STUB_PS_A0=/opt/bin/python3.wrapper)
 [ "$r" = 1 ] && grep -q "is not running" "$T/out" && ok "a process whose program is python3.wrapper is NOT VERIFIED (1)" || no "ps wrapper (rc $r)"
 # r4 #3: a symlinked collector.py or a dangling collector.hash link could not be restored: refused
@@ -133,6 +139,11 @@ fresh; mv "$L/collector.py" "$T/home/real.py"; ln -s "$T/home/real.py" "$L/colle
 [ "$r" = 2 ] && grep -q "not a regular file" "$T/out" && [ -L "$L/collector.py" ] && grep -qx 'OLD = 1' "$T/home/real.py" && ok "a symlinked collector.py is refused (2), the link untouched" || no "symlink py (rc $r)"
 fresh; rm "$L/collector.hash"; ln -s "$T/home/nowhere" "$L/collector.hash"; r=$(run)
 [ "$r" = 2 ] && grep -q "not a regular file" "$T/out" && [ -L "$L/collector.hash" ] && grep -qx 'OLD = 1' "$L/collector.py" && ok "a dangling collector.hash link is refused (2)" || no "dangling hash (rc $r)"
+# r5 #3: a directory where either file should be is refused too, and left as it was
+fresh; rm "$L/collector.hash"; mkdir "$L/collector.hash"; r=$(run)
+[ "$r" = 2 ] && grep -q "not a regular file" "$T/out" && [ -d "$L/collector.hash" ] && grep -qx 'OLD = 1' "$L/collector.py" && ok "a directory named collector.hash is refused (2)" || no "dir hash (rc $r)"
+fresh; rm "$L/collector.py"; mkdir "$L/collector.py"; r=$(run)
+[ "$r" = 2 ] && grep -q "not a regular file" "$T/out" && [ -d "$L/collector.py" ] && grep -qx 1111111 "$L/collector.hash" && ok "a directory named collector.py is refused (2)" || no "dir py (rc $r)"
 # r4 #4: a HOME with a shell metacharacter is refused before anything is written
 H2="$T/h\$x"; rm -rf "$H2"; mkdir -p "$H2/smol-collector"; printf 'OLD = 1\n' > "$H2/smol-collector/collector.py"; echo 100 > "$H2/pid"
 r=$(run FAKE_HOME="$H2")
@@ -174,6 +185,13 @@ env FAKE_HOME="$T/home" PATH="$T/stub:$PATH" COLLECTOR_SSH="$T/stub/ssh" COLLECT
   STUB_PROBE_SLEEP=2 bash "$T/repo/collector/deploy.sh" > "$T/out" 2>&1 & dp=$!
 sleep 0.7; kill -TERM "$dp"; wait "$dp"; r=$?
 [ "$r" = 2 ] && grep -q "interrupted before anything was sent" "$T/out" && unchanged && ok "a TERM during the preliminary probe is 2, nothing changed" || no "local TERM (rc $r)"
+# r5 #2: a TERM to the LOCAL deploy.sh once the session has started is STATE UNKNOWN (1), never 2 or 143
+fresh
+env FAKE_HOME="$T/home" PATH="$T/stub:$PATH" COLLECTOR_SSH="$T/stub/ssh" COLLECTOR_HOST=fakehost COLLECTOR_VERIFY_S=2 \
+  STUB_SESSION_SLEEP=2 bash "$T/repo/collector/deploy.sh" > "$T/out" 2>&1 & dp=$!
+i=0; while [ ! -e "$T/home/session-started" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+kill -TERM "$dp"; wait "$dp"; r=$?
+[ "$r" = 1 ] && [ -e "$T/home/session-started" ] && grep -q "STATE UNKNOWN: interrupted during the deploy session" "$T/out" && ok "a TERM during the deploy session is STATE UNKNOWN (1)" || no "session TERM (rc $r)"
 fresh; r=$(run STUB_MD5_FAIL=1)
 [ "$r" = 2 ] && grep -q "could not hash" "$T/out" && unchanged && ok "a local md5sum that fails is refused (2)" || no "md5 fails (rc $r)"
 fresh; r=$(run GIT_DIR="$T/nope")

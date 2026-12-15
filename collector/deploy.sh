@@ -75,7 +75,7 @@ runs_here() {
   set -f; set -- $1; set +f
   case "${1:-}" in
     "$d/collector.py") return 0 ;;
-    python3|/usr/bin/python3|/bin/python3|/usr/local/bin/python3|/usr/bin/python3.[0-9]|/usr/bin/python3.[0-9][0-9])
+    /usr/bin/python3|/bin/python3|/usr/local/bin/python3|/usr/bin/python3.[0-9]|/usr/bin/python3.[0-9][0-9])
       [ "${2:-}" = "$d/collector.py" ] ;;
     *) return 1 ;;
   esac
