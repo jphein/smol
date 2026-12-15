@@ -38,8 +38,15 @@ reset; echo "x: 1" > "$live/smol_extra.yaml"
                                            expect "a live-only package"               1 "$(run "$live")" "LIVE-ONLY smol_extra.yaml"
                                            expect "an unreachable live dir is 2, never 'in sync'" 2 "$(run "$live/nope")"
 # Arms added after the post-merge review of #576: each was a way to return 0 without having checked.
+# /homeassistant/packages is shared (Sen 2026-12-15 08:15): a live-only package that is not smol*.yaml is counted,
+# never drift; a live-only smol*.yaml still is, and one of each together is still drift.
 reset; echo "x: 1" > "$live/other.yaml"
-                                           expect "a live-only package not named smol_*"  1 "$(run "$live")" "LIVE-ONLY other.yaml"
+                                           expect "a live-only package not named smol* is shared: 0, counted"  0 "$(run "$live")" "shared: 1 live package(s) not smol's"
+if grep -q 'LIVE-ONLY' "$live.out"; then fail=$((fail+1)); echo "  FAIL a shared package is not reported LIVE-ONLY"; else pass=$((pass+1)); echo "  ok   a shared package is not reported LIVE-ONLY"; fi
+reset; echo "x: 1" > "$live/other.yaml"; echo "x: 1" > "$live/smol_extra.yaml"
+                                           expect "a live-only smol* beside a shared one is still drift"  1 "$(run "$live")" "LIVE-ONLY smol_extra.yaml"
+                                           expect "  ... and the shared one is still counted"  1 "$(run "$live")" "shared: 1 live package(s)"
+reset;                                     expect "in sync reports shared: 0"  0 "$(run "$live")" "shared: 0 live package(s)"
 reset; : > "$live/smol_bard.yaml"; empty="$(mktemp -d -p "$base" ha-pkg-empty.XXXXXX)" && [ -d "$empty" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }; cp "$live"/*.yaml "$empty/"
        : > "$empty/smol_bard.yaml"
                                            expect "two identical empty files are in sync (not MISSING)" 0 "$(HA_LOCAL_DIR=$empty run "$live")"
@@ -47,7 +54,7 @@ rm -rf "$empty"
 nopk="$(mktemp -d -p "$base" ha-pkg-none.XXXXXX)" && [ -d "$nopk" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }
 reset;                                     expect "an empty repo package list is 2, never 'in sync'" 2 "$(HA_LOCAL_DIR=$nopk run "$live")"
 rm -rf "$nopk"
-reset; echo "x: 1" > "$live/.hidden.yaml";  expect "a hidden live-only package is drift"   1 "$(run "$live")" "LIVE-ONLY .hidden.yaml"
+reset; echo "x: 1" > "$live/.hidden.yaml";  expect "a hidden live-only package is listed and counted (shared)"   0 "$(run "$live")" "shared: 1 live package(s)"
 reset;                                     expect "a nonexistent repo package dir is 2"  2 "$(HA_LOCAL_DIR=$live/nowhere run "$live")"
 sp="$(mktemp -d -p "$base" "ha pkg sp.XXXXXX")" && [ -d "$sp" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }; cp ha/packages/*.yaml "$sp/"
                                            expect "a live dir path with a space is in sync" 0 "$(run "$sp")"
@@ -133,6 +140,9 @@ if command -v jq >/dev/null; then
     '.state == "drift" and any(.packages[]; .name == "smol_bard.yaml" and .state == "differs" and .live_only_lines == 1)
      and any(.packages[]; .name == "smol_notify.yaml" and .state == "missing_on_live")
      and any(.packages[]; .name == "smol_extra.yaml" and .state == "live_only")'
+  jreset; printf 'x: 1\n' > "$jl/other.yaml"; printf 'x: 1\n' > "$jl/ember_x.yaml"
+  jexpect "packages --json, shared only: 0, in_sync, shared_live 2, nothing live_only" 0 "$(jrun "$jl" packages)" \
+    '.state == "in_sync" and .shared_live == 2 and all(.packages[]; .state == "in_sync")'
   jreset
   jexpect "packages --json, unreachable: 2, could_not_check with the reason" 2 "$(jrun "$jl/nope" packages)" \
     '.state == "could_not_check" and (.messages | length) > 0'
