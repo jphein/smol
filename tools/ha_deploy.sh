@@ -207,7 +207,8 @@ fetch_remote() { # $1 basename -> stdout, empty on any failure (status/diff only
 # `status` is a human report and always exits 0, so nothing could gate on package drift: on
 # 2026-11-13 smol_mesh.yaml (since 3b69ca7, 08-25) and smol_telemetry.yaml (#471/#537) had sat
 # committed and never deployed, and the issue that found it guessed the wrong direction. This is the
-# exit-coded, package-only answer: 0 in sync · 1 drift (either direction, or a live-only package) ·
+# exit-coded, package-only answer: 0 in sync · 1 drift (either direction, or a live-only smol*.yaml; other
+# live packages are shared and only counted, see the end of cmd_packages) ·
 # 2 could not check. Run it after a merge that touches ha/packages, and from any periodic check.
 # Post-merge review of #576 (xreview, DO-NOT-MERGE) found four ways this returned 0 without checking:
 # an empty repo list, an unchecked scratch dir, a swallowed enumeration failure, and a fetch failure
@@ -280,16 +281,24 @@ cmd_packages() {
       *) echo "  could not compare $f (cmp exit $crc) — not checked" >&2; return 2 ;;
     esac
   done <<< "$pkgs"
-  local x xrc
+  # A live-only package is drift only when it is smol's (smol*.yaml, the ownership rule `status` uses).
+  # /homeassistant/packages is SHARED: the ha lane, ember and 2g own most of it (137 files on 2026-12-15),
+  # and counting those as drift made this check exit 1 on every run, which is noise. Sen's call 08:15 (the
+  # smol lane is not running): compare smol's packages only, and report the others as a count (exit 0).
+  local x xrc shared=0
   while IFS= read -r x; do
     case "$x" in *.yaml) ;; *) continue ;; esac
     xrc=0; grep -qxF -- "$x" <<< "$pkgs" || xrc=$?
     case "$xrc" in
       0) ;;
-      1) printf '  LIVE-ONLY %s\n' "$x"; drift=1 ;;
+      1) case "$x" in
+           smol*) printf '  LIVE-ONLY %s\n' "$x"; drift=1 ;;
+           *) shared=$((shared + 1)) ;;
+         esac ;;
       *) echo "  could not test the repo list for $x (grep exit $xrc) — not checked" >&2; return 2 ;;
     esac
   done <<< "$listing"
+  printf '  shared: %s live package(s) not smol'"'"'s, not compared\n' "$shared"
   return "$drift"
 }
 
@@ -981,12 +990,15 @@ STATE = {0: "in_sync", 1: "drift", 2: "could_not_check"}
 DASH = {0: "in_sync", 1: "live_only_cards", 2: "could_not_check", 3: "dead_rows", 5: "uncovered_nodes"}
 PKG = re.compile(r"^  (.+?)\s+(in sync|MISSING on live|DIFFERS  \(repo-only lines: (\d+), live-only lines: (\d+)\))$")
 LIVE_ONLY = re.compile(r"^  LIVE-ONLY (.+)$")
+SHARED = re.compile(r"^  shared: (\d+) live package\(s\) not smol's, not compared$")
 
 def packages():
-    rc, items, other = int(prc), [], []
+    rc, items, other, shared = int(prc), [], [], None
     for l in lines("packages"):
-        lo, m = LIVE_ONLY.match(l), PKG.match(l)
-        if lo:
+        lo, m, sh = LIVE_ONLY.match(l), PKG.match(l), SHARED.match(l)
+        if sh:
+            shared = int(sh.group(1))
+        elif lo:
             items.append({"name": lo.group(1), "state": "live_only"})
         elif m:
             st = {"in sync": "in_sync", "MISSING on live": "missing_on_live"}.get(m.group(2), "differs")
@@ -996,7 +1008,9 @@ def packages():
             items.append(it)
         elif l.strip():
             other.append(l.strip())
-    return {"rc": rc, "state": STATE.get(rc, "could_not_check"), "packages": items, "messages": other}
+    # shared_live: live packages that are not smol's (informational; null when the check did not get that far)
+    return {"rc": rc, "state": STATE.get(rc, "could_not_check"), "packages": items, "shared_live": shared,
+            "messages": other}
 
 def dash():
     rc, ls = int(drc), lines("dash")
