@@ -124,11 +124,17 @@ only pass `--status-host 0.0.0.0` if you truly want it LAN-visible.
 
 **Live deploy:** running on **disks** as a *user* service (`~/.config/systemd/user/
 smol-collector.service`, linger enabled → survives reboot, no sudo) at
-`10.0.11.117:9999`. Redeploy with `collector/deploy.sh` (from a clean checkout): it backs up
-the live file, copies `collector.py`, writes `collector.hash` (the last commit that touched
-`collector/`) beside it, restarts the user service, and exits non-zero unless `/api/version` then
-reports that hash. A copied file has no git beside it, so without the stamp the hash read `dev`
-(Flow 903f9cf9: realm-sigil coverage needs a real commit).
+`10.0.11.117:9999`. Redeploy with `collector/deploy.sh` (from a clean checkout; `--dry-run` first).
+It works in one ssh session and holds `~/smol-collector/.deploy.lock` for all of it:
+1. It refuses a transfer that fails the md5 check or doesn't parse.
+2. It copies the old `collector.py` and `collector.hash` into `backup-<stamp>-XXXX/`. To roll back, copy both back and restart.
+3. It moves the new file into place and writes `collector.hash` (the last commit that touched `collector/`).
+4. It restarts the user service.
+5. It exits 0 only when `/api/version` reports that hash from the pid that systemd now has as MainPID.
+
+Exit codes: 1 = deployed but not verified · 2 = nothing changed · 75 = another deploy is running.
+
+A copied file has no git beside it, so without the stamp the hash read `dev` (Flow 903f9cf9: realm-sigil coverage needs a real commit). `collector/test_deploy.sh` runs every exit against a fake host.
 
 ## Honesty / security
 

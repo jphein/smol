@@ -173,9 +173,12 @@ def _stamped_hash():
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), HASH_FILE),
                   encoding="ascii") as f:
-            v = f.read(64).strip()
+            raw = f.read(65)
     except (OSError, UnicodeDecodeError):
         return None
+    if len(raw) > 64:  # a longer file is not a stamp; a 64-byte read of it could look like one (xreview #592 r1 #2)
+        return None
+    v = raw.strip()
     return v if _HEX_RE.fullmatch(v) else None
 
 
@@ -190,8 +193,9 @@ def _compute_git_short_hash():
             cwd=os.path.dirname(os.path.abspath(__file__)),
             capture_output=True, text=True, timeout=2,
         )
-        if out.returncode == 0 and out.stdout.strip():
-            return out.stdout.strip()
+        v = out.stdout.strip() if out.returncode == 0 else ""
+        if _HEX_RE.fullmatch(v):  # the same bar as a stamp: never echo arbitrary output (xreview #592 r1 #2)
+            return v
     except (OSError, subprocess.SubprocessError):
         pass
     return "dev"

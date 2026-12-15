@@ -1004,6 +1004,19 @@ if [ "$run_host" = 1 ]; then
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_ha_pkg_drift"
   fi
+  # Flow 903f9cf9: the relay collector had no gate at all. Its unit tests (the deploy-stamped /api/version hash
+  # among them) and deploy.sh's every exit against a fake host (stub ssh/systemctl/curl; no network). ~3 s.
+  step "relay collector unit tests + deploy.sh regression suite (903f9cf9)"
+  if out=$(cd "$ROOT/collector" && python3 -B -m unittest test_collector 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "collector unit tests"
+  else
+    printf '%s\n' "$out" | tail -20 | sed 's/^/        /'; bad "collector unit tests"
+  fi
+  if out=$("$ROOT/collector/test_deploy.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "collector deploy.sh"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "collector deploy.sh"
+  fi
 
   # #526: DETECTION (above, #460) is not ENFORCEMENT. This proves the rust/clock build paths pass --locked
   # (per tree, via repro_cargo_args, and every direct cargo call here in $CLOCK), that a stale lock is
