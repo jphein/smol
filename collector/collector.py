@@ -27,6 +27,7 @@ itself is unauthenticated). Run it only on a trusted LAN. See README.md.
 import argparse
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -152,16 +153,49 @@ def git_short_hash():
     return _GIT_HASH
 
 
+HASH_ENV = "SMOL_COLLECTOR_HASH"
+HASH_FILE = "collector.hash"
+_HEX_RE = re.compile(r"[0-9a-f]{7,40}")
+
+
+def _stamped_hash():
+    """The commit the DEPLOY says this file came from, or None.
+
+    The live collector is deployed as one copied file (collector/deploy.sh), so there is no
+    git checkout beside it and `git rev-parse` gave 'dev' forever, which realm-sigil's
+    coverage check rightly refuses (Flow 903f9cf9). deploy.sh writes the commit next to the
+    file; an env var wins for ad-hoc runs. Only 7-40 lowercase hex is believed: anything else
+    is ignored, never echoed into /api/version.
+    """
+    v = os.environ.get(HASH_ENV, "").strip()
+    if _HEX_RE.fullmatch(v):
+        return v
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), HASH_FILE),
+                  encoding="ascii") as f:
+            raw = f.read(65)
+    except (OSError, UnicodeDecodeError):
+        return None
+    if len(raw) > 64:  # a longer file is not a stamp; a 64-byte read of it could look like one (xreview #592 r1 #2)
+        return None
+    v = raw.strip()
+    return v if _HEX_RE.fullmatch(v) else None
+
+
 def _compute_git_short_hash():
-    """Best-effort short git hash of this repo; 'dev' if unavailable."""
+    """The deploy-stamped hash, else the short git hash of this repo, else 'dev'."""
+    stamped = _stamped_hash()
+    if stamped:
+        return stamped
     try:
         out = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
             cwd=os.path.dirname(os.path.abspath(__file__)),
             capture_output=True, text=True, timeout=2,
         )
-        if out.returncode == 0 and out.stdout.strip():
-            return out.stdout.strip()
+        v = out.stdout.strip() if out.returncode == 0 else ""
+        if _HEX_RE.fullmatch(v):  # the same bar as a stamp: never echo arbitrary output (xreview #592 r1 #2)
+            return v
     except (OSError, subprocess.SubprocessError):
         pass
     return "dev"

@@ -8,6 +8,7 @@ Run:  python3 -m unittest discover collector
 import json
 import os
 import socket
+import subprocess
 import tempfile
 import threading
 import time
@@ -218,6 +219,72 @@ class TestUdpLoopback(unittest.TestCase):
         finally:
             sock.close()  # unblocks recv_loop (OSError -> clean stop)
             os.unlink(path)
+
+
+class TestStampedHash(unittest.TestCase):
+    """The deploy-stamped commit (Flow 903f9cf9): env, then collector.hash, then git, then 'dev'."""
+
+    def setUp(self):
+        self.dir = os.path.dirname(os.path.abspath(collector.__file__))
+        self.path = os.path.join(self.dir, collector.HASH_FILE)
+        self.had = os.path.exists(self.path)
+        self.assertFalse(self.had, "a collector.hash already sits beside the source; refusing to touch it")
+        self.env = os.environ.pop(collector.HASH_ENV, None)
+
+    def tearDown(self):
+        if not self.had and os.path.exists(self.path):
+            os.remove(self.path)
+        os.environ.pop(collector.HASH_ENV, None)
+        if self.env is not None:
+            os.environ[collector.HASH_ENV] = self.env
+
+    def _write(self, text):
+        with open(self.path, "w", encoding="ascii") as f:
+            f.write(text)
+
+    def test_file_is_used(self):
+        self._write("cb84baf\n")
+        self.assertEqual(collector._compute_git_short_hash(), "cb84baf")
+
+    def test_env_wins_over_file(self):
+        self._write("cb84baf\n")
+        os.environ[collector.HASH_ENV] = "0123456789abcdef"
+        self.assertEqual(collector._compute_git_short_hash(), "0123456789abcdef")
+
+    def test_junk_is_never_believed(self):
+        for junk in ("dev", "CB84BAF", "cb84ba", "cb84baf; rm -rf", "<script>", "g" * 7, "a" * 41):
+            self._write(junk)
+            os.environ[collector.HASH_ENV] = junk
+            self.assertNotEqual(collector._stamped_hash(), junk, junk)
+            self.assertIsNone(collector._stamped_hash(), junk)
+
+    def test_long_file_is_not_a_stamp(self):
+        # a valid hash then 60 blanks then junk: a 64-byte read would see only "cb84baf" + blanks (xreview #592 r1)
+        self._write("cb84baf" + " " * 60 + "junk")
+        self.assertIsNone(collector._stamped_hash())
+        self._write("cb84baf" + " " * 57)  # 64 bytes exactly: still a stamp
+        self.assertEqual(collector._stamped_hash(), "cb84baf")
+
+    def test_invalid_git_output_is_dev(self):
+        from unittest import mock
+        for out in ("not-a-hash\n", "CB84BAF\n", "cb84baf; rm\n", "", "fatal: not a git repository\n"):
+            done = subprocess.CompletedProcess(["git"], 0, stdout=out, stderr="")
+            with mock.patch.object(collector.subprocess, "run", return_value=done):
+                self.assertEqual(collector._compute_git_short_hash(), "dev", repr(out))
+        ok = subprocess.CompletedProcess(["git"], 0, stdout="cb84baf\n", stderr="")
+        with mock.patch.object(collector.subprocess, "run", return_value=ok):
+            self.assertEqual(collector._compute_git_short_hash(), "cb84baf")
+
+    def test_version_dict_carries_it(self):
+        self._write("cb84baf")
+        old, collector._GIT_HASH = collector._GIT_HASH, None
+        try:
+            v = collector.version_dict("2026-12-15T00:00:00+00:00", 1)
+        finally:
+            collector._GIT_HASH = old
+        self.assertEqual(v["hash"], "cb84baf")
+        self.assertEqual(v["commit_url"], "https://github.com/jphein/smol/commit/cb84baf")
+        self.assertTrue(v["version"].endswith("· cb84baf"), v["version"])
 
 
 class TestStatusEndpoint(unittest.TestCase):
