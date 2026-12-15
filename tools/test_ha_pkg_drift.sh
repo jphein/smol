@@ -40,22 +40,22 @@ reset; echo "x: 1" > "$live/smol_extra.yaml"
 # Arms added after the post-merge review of #576: each was a way to return 0 without having checked.
 reset; echo "x: 1" > "$live/other.yaml"
                                            expect "a live-only package not named smol_*"  1 "$(run "$live")" "LIVE-ONLY other.yaml"
-reset; : > "$live/smol_bard.yaml"; empty="$(mktemp -d -p "$base" ha-pkg-empty.XXXXXX)"; cp "$live"/*.yaml "$empty/"
+reset; : > "$live/smol_bard.yaml"; empty="$(mktemp -d -p "$base" ha-pkg-empty.XXXXXX)" && [ -d "$empty" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }; cp "$live"/*.yaml "$empty/"
        : > "$empty/smol_bard.yaml"
                                            expect "two identical empty files are in sync (not MISSING)" 0 "$(HA_LOCAL_DIR=$empty run "$live")"
 rm -rf "$empty"
-nopk="$(mktemp -d -p "$base" ha-pkg-none.XXXXXX)"
+nopk="$(mktemp -d -p "$base" ha-pkg-none.XXXXXX)" && [ -d "$nopk" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }
 reset;                                     expect "an empty repo package list is 2, never 'in sync'" 2 "$(HA_LOCAL_DIR=$nopk run "$live")"
 rm -rf "$nopk"
 reset; echo "x: 1" > "$live/.hidden.yaml";  expect "a hidden live-only package is drift"   1 "$(run "$live")" "LIVE-ONLY .hidden.yaml"
 reset;                                     expect "a nonexistent repo package dir is 2"  2 "$(HA_LOCAL_DIR=$live/nowhere run "$live")"
-sp="$(mktemp -d -p "$base" "ha pkg sp.XXXXXX")"; cp ha/packages/*.yaml "$sp/"
+sp="$(mktemp -d -p "$base" "ha pkg sp.XXXXXX")" && [ -d "$sp" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }; cp ha/packages/*.yaml "$sp/"
                                            expect "a live dir path with a space is in sync" 0 "$(run "$sp")"
 rm -rf "$sp"
-ap="$(mktemp -d -p "$base" "ha-pkg-it's.XXXXXX")"; cp ha/packages/*.yaml "$ap/"
+ap="$(mktemp -d -p "$base" "ha-pkg-it's.XXXXXX")" && [ -d "$ap" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }; cp ha/packages/*.yaml "$ap/"
                                            expect "a live dir path with an apostrophe is in sync" 0 "$(run "$ap")"
 rm -rf "$ap"
-nl="$(mktemp -d -p "$base" ha-pkg-nl.XXXXXX)"; cp ha/packages/*.yaml "$nl/"; cp "$nl/smol_bard.yaml" "$nl/a.yaml
+nl="$(mktemp -d -p "$base" ha-pkg-nl.XXXXXX)" && [ -d "$nl" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }; cp ha/packages/*.yaml "$nl/"; cp "$nl/smol_bard.yaml" "$nl/a.yaml
 smol_bard.yaml"
 reset;                                     expect "a package name with a newline is refused (2)" 2 "$(HA_LOCAL_DIR=$nl run "$live")"
 rm -rf "$nl"
@@ -69,7 +69,7 @@ if [ "$(id -u)" != 0 ]; then
   chmod 644 "$live/smol_mesh.yaml"
   reset; chmod 111 "$live";                 expect "a live dir that exists but cannot be listed is 2" 2 "$(run "$live")"
   chmod 755 "$live"
-  lo="$(mktemp -d -p "$base" ha-pkg-lo.XXXXXX)"; cp ha/packages/*.yaml "$lo/"; chmod 000 "$lo/smol_bard.yaml"
+  lo="$(mktemp -d -p "$base" ha-pkg-lo.XXXXXX)" && [ -d "$lo" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }; cp ha/packages/*.yaml "$lo/"; chmod 000 "$lo/smol_bard.yaml"
   reset;                                   expect "an unreadable repo file is 2, not drift"  2 "$(HA_LOCAL_DIR=$lo run "$live")"
   chmod 644 "$lo/smol_bard.yaml"; rm -rf "$lo"
 else
@@ -82,8 +82,8 @@ printf '%d passed, %d failed\n' "$pass" "$fail"
 # live copy (earlier arms leave permission/newline fixtures behind) and stubs first on PATH that fail ONLY on the live
 # side: `find` when run from the live dir (the remote enumeration cd's there; the repo listing does not), `cat` on a
 # live path, `cmp` always (the only cmp is the live comparison). `sh` here is /bin/sh (dash on Ubuntu: no pipefail).
-live2="$(mktemp -d -p "$base" ha-pkg-fault.XXXXXX)"; cp ha/packages/*.yaml "$live2/"
-stub="$(mktemp -d -p "$base" ha-pkg-stub.XXXXXX)"
+live2="$(mktemp -d -p "$base" ha-pkg-fault.XXXXXX)" && [ -d "$live2" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }; cp ha/packages/*.yaml "$live2/"
+stub="$(mktemp -d -p "$base" ha-pkg-stub.XXXXXX)" && [ -d "$stub" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }
 # the live find prints the complete listing and THEN fails (a stat error on an entry): the count matches the listing,
 # only find's status says the enumeration failed; a pipeline would have hidden it behind wc's 0
 printf '#!/bin/sh\nif [ "$PWD" = "%s" ]; then /usr/bin/find "$@"; exit 1; fi\nexec /usr/bin/find "$@"\n' "$live2" > "$stub/find"; chmod 700 "$stub/find"
