@@ -304,8 +304,14 @@ assets_live_md5() { # -> "<md5>  <live path>" for those that EXIST live (absent 
   local -a lp=(); local e
   for e in "${ASSETS[@]}"; do asset_fields "$e"; lp+=("$LIVE_P"); done
   # One round trip for all of them. A missing file simply produces no line, which is precisely
-  # the MISSING signal — `md5sum` on an absent path is an error, not an empty hash.
-  ssh "${SSH_OPTS[@]}" "$HA_SSH" "md5sum ${lp[*]} 2>/dev/null" || true
+  # the MISSING signal — `md5sum` on an absent path is an error, not an empty hash, so md5sum's own
+  # exit 1 is expected. ssh's OWN failure (unreachable, refused, auth) is 255, and that is "could not
+  # check" (2): a blanket `|| true` here once turned an unreachable VM into "every asset MISSING", i.e.
+  # verified drift (xreview #591 r2 #1). stdin is /dev/null for the same reason as rsh.
+  local out rc=0
+  out="$(ssh "${SSH_OPTS[@]}" "$HA_SSH" "md5sum ${lp[*]} 2>/dev/null" < /dev/null)" || rc=$?
+  [ "$rc" -eq 255 ] && return 2
+  printf '%s\n' "$out"
 }
 
 cmd_assets() { # read-only; 0 in sync · 1 drift · 2 could not check

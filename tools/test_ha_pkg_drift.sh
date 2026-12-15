@@ -15,7 +15,7 @@ base="${RUNNER_TEMP:-${TMPDIR:-$HOME/.cache}}"; mkdir -p "$base"
 live="$(mktemp -d -p "$base" ha-pkg-drift.XXXXXX)"; live2=""; stub=""
 # no `set -e` here, so a failed mktemp would leave $live empty and reset() would aim rm/cp at "/" (xreview #576 r1 #3)
 [ -n "$live" ] && [ -d "$live" ] || { echo "could not make a scratch dir under $base" >&2; exit 2; }
-jl=""; trap 'rm -rf "$live" "$live.out" "$live.err"; [ -n "$jl" ] && rm -rf -- "$jl"; [ -n "${sshstub:-}" ] && rm -rf -- "$sshstub"; [ -n "${gen:-}" ] && rm -rf -- "$gen"; [ -n "$live2" ] && rm -rf "$live2"; [ -n "$stub" ] && rm -rf "$stub"' EXIT
+jl=""; trap 'rm -rf "$live" "$live.out" "$live.err"; [ -n "$jl" ] && rm -rf -- "$jl"; [ -n "${sshstub:-}" ] && rm -rf -- "$sshstub"; [ -n "${gen:-}" ] && rm -rf -- "$gen"; [ -n "${repo2:-}" ] && rm -rf -- "$repo2"; [ -n "${sshdown:-}" ] && rm -rf -- "$sshdown"; [ -n "$live2" ] && rm -rf "$live2"; [ -n "$stub" ] && rm -rf "$stub"' EXIT
 pass=0; fail=0
 run() { HA_SSH=local HA_REMOTE_DIR="$1" "$SH" packages >"$live.out" 2>&1; echo $?; }
 runp() { PATH="$2:$PATH" HA_SSH=local HA_REMOTE_DIR="$1" "$SH" packages >"$live.out" 2>&1; echo $?; }   # with a stub dir first on PATH
@@ -128,7 +128,6 @@ if command -v jq >/dev/null; then
   r=0; PATH="$sshstub:$PATH" HA_SSH=stubhost HA_REMOTE_DIR="$jl" "$SH" packages --json < /dev/null >"$live.out" 2>"$live.err" || r=$?
   jexpect "packages --json over ssh: all $npk packages compared, none skipped by an ssh eating stdin" 0 "$r" \
     "(.packages | length) == $npk and all(.packages[]; .state == \"in_sync\")"
-  rm -rf -- "$sshstub"
   printf '# drift\n' >> "$jl/smol_bard.yaml"; rm -f "$jl/smol_notify.yaml"; printf 'x: 1\n' > "$jl/smol_extra.yaml"
   jexpect "packages --json, drift: 1, differs + missing + live-only named" 1 "$(jrun "$jl" packages)" \
     '.state == "drift" and any(.packages[]; .name == "smol_bard.yaml" and .state == "differs" and .live_only_lines == 1)
@@ -147,11 +146,15 @@ if command -v jq >/dev/null; then
   expect "--json on a writing mode is refused, nothing runs" 1 "$r" "is for status"
   # A later --json must not slip past to a writing mode (xreview #591 r1 #2): refused, and the repo's packages
   # are untouched (pull would have overwritten them from the scratch "live" side, which differs here).
-  printf '# would be pulled\n' >> "$jl/smol_bard.yaml"; before="$(git status --porcelain -- ha/packages)"
-  r=0; HA_SSH=local HA_REMOTE_DIR="$jl" "$SH" pull extra --json >"$live.out" 2>&1 || r=$?
-  [ "$r" = 1 ] && grep -q "is for status" "$live.out" && [ "$(git status --porcelain -- ha/packages)" = "$before" ] \
-    && { pass=$((pass+1)); printf '  ok   %s\n' "pull with a later --json is refused and writes nothing"; } \
-    || { fail=$((fail+1)); printf '  FAIL %s (rc %s)\n' "pull with a later --json is refused and writes nothing" "$r"; git restore -q -- ha/packages 2>/dev/null; }
+  printf '# would be pulled\n' >> "$jl/smol_bard.yaml"
+  repo2="$(mktemp -d -p "$base" ha-pkg-repo.XXXXXX)" && [ -d "$repo2" ] || { echo "could not make a scratch dir" >&2; exit 2; }
+  cp ha/packages/*.yaml "$repo2/"
+  r=0; PATH="$sshstub:$PATH" HA_SSH=stubhost HA_LOCAL_DIR="$repo2" HA_REMOTE_DIR="$jl" "$SH" pull extra --json \
+    < /dev/null >"$live.out" 2>&1 || r=$?
+  [ "$r" = 1 ] && grep -q "is for status" "$live.out" && diff -rq ha/packages "$repo2" >/dev/null \
+    && { pass=$((pass+1)); printf '  ok   %s\n' "pull with a later --json is refused and writes nothing (scratch repo, real ssh path)"; } \
+    || { fail=$((fail+1)); printf '  FAIL %s (rc %s)\n' "pull with a later --json is refused and writes nothing" "$r"; }
+  rm -rf -- "$repo2"
   jreset
   r=0; HA_SSH=local HA_REMOTE_DIR="$jl" "$SH" status extra --json >"$live.out" 2>&1 || r=$?
   expect "a read-only mode with --json and another argument is refused" 1 "$r" "takes no other arguments"
@@ -172,10 +175,26 @@ if command -v jq >/dev/null; then
   jexpect "status --json with dead rows (3) is drift" 0 \
     "$(STUB_RC=3 HA_TOKEN=not-a-token HA_DASH_GEN="$gen/gen.py" jrun "$jl" status)" '.dash.rc == 3 and .drift == true'
   rm -rf -- "$gen"
-  # assets: the same exit code and verdict as text (here the theme/www live paths do not exist locally).
-  t=0; HA_SSH=local "$SH" assets >/dev/null 2>&1 || t=$?
-  jexpect "assets --json: exits $t as text does, state matches" "$t" "$(jrun "$jl" assets)" \
-    "(.rc == $t) and (.state == ({\"0\": \"in_sync\", \"1\": \"drift\"}[\"$t\"] // \"could_not_check\"))"
+  # assets, OFFLINE through the stub ssh: the live theme/www paths do not exist on this host, so md5sum
+  # prints nothing and exits 1 and every asset is MISSING: drift (1) in text and in JSON alike.
+  t=0; PATH="$sshstub:$PATH" HA_SSH=stubhost "$SH" assets < /dev/null >/dev/null 2>&1 || t=$?
+  r=0; PATH="$sshstub:$PATH" HA_SSH=stubhost "$SH" assets --json < /dev/null >"$live.out" 2>"$live.err" || r=$?
+  jexpect "assets --json via ssh, nothing live: 1 as text ($t), drift" 1 "$r" '.state == "drift"'
+  [ "$t" = 1 ] && { pass=$((pass+1)); printf '  ok   %s\n' "assets text via ssh, nothing live: 1"; } \
+    || { fail=$((fail+1)); printf '  FAIL %s (rc %s)\n' "assets text via ssh, nothing live: 1" "$t"; }
+  # An ssh that fails AS ssh (255): could not check (2), never drift, in text and JSON; status --json unverified.
+  sshdown="$(mktemp -d -p "$base" ha-pkg-sshdown.XXXXXX)" && [ -d "$sshdown" ] || { echo "could not make a scratch dir" >&2; exit 2; }
+  printf '#!/bin/sh\necho "ssh: connect to host stubhost port 22: Connection refused" >&2\nexit 255\n' > "$sshdown/ssh"; chmod 700 "$sshdown/ssh"
+  t=0; PATH="$sshdown:$PATH" HA_SSH=stubhost "$SH" assets < /dev/null >/dev/null 2>&1 || t=$?
+  r=0; PATH="$sshdown:$PATH" HA_SSH=stubhost "$SH" assets --json < /dev/null >"$live.out" 2>"$live.err" || r=$?
+  jexpect "assets, ssh unreachable: 2 in JSON (text $t), could_not_check" 2 "$r" '.state == "could_not_check"'
+  [ "$t" = 2 ] && { pass=$((pass+1)); printf '  ok   %s\n' "assets text, ssh unreachable: 2, never drift"; } \
+    || { fail=$((fail+1)); printf '  FAIL %s (rc %s)\n' "assets text, ssh unreachable: 2, never drift" "$t"; }
+  r=0; PATH="$sshdown:$PATH" HA_SSH=stubhost HA_TOKEN=not-a-token HA_DASH_GEN=/nonexistent/gen.py "$SH" status --json \
+    < /dev/null >"$live.out" 2>"$live.err" || r=$?
+  jexpect "status --json, ssh unreachable: unverified, assets could_not_check" 0 "$r" \
+    '.assets.state == "could_not_check" and .packages.state == "could_not_check" and .unverified == true'
+  rm -rf -- "$sshdown" "$sshstub"
   rm -f "$live.err"; rm -rf -- "$jl"
 else
   # A missing jq is a FAILURE, not a skip: these cases are the only proof --json can be wrong (xreview #591 r1 #6).
