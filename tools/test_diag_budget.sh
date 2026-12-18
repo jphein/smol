@@ -7,7 +7,8 @@
 # failure wearing a green badge — so every arm below MUTATES a copy of mode.rs and asserts the
 # checker goes red for the right reason, plus a clean baseline that must stay green.
 #
-# SAFETY: every arm works on a copy in mktemp. No git command, no write inside the repo.
+# SAFETY: every arm works on a copy in mktemp. No write inside the repo; the only git commands
+# (#531's trend arms) run in a throwaway repo under that same mktemp dir.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHK="$ROOT/tools/check_diag_budget.py"
@@ -121,6 +122,44 @@ arm "declared tail field vanished" 1 "no longer appended: brst" \
 # Blind in the other direction: the tail region delimiters gone.
 arm "checker blinded (no tail region)" 2 "could not delimit" \
     'PROTECTED tail: appended unconditionally	PROTECTED tail: appended conditionally'
+
+echo "== the margin TREND (#531) =="
+# The trend is the only early pressure on record growth once #382 removes the leaf-relay cut, so it
+# must report the right SIGN and the right commit — and must say when it cannot see rather than
+# printing nothing (an absent trend reads the same as a flat one). Throwaway repo under $work only.
+g="$work/g"; mkdir -p "$g"
+G(){ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$g" -c user.name=t -c user.email=t@t \
+       -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@" >/dev/null 2>&1; }
+roomy(){ python3 - "$SRC" "$g/m.rs" "$1" "$2" <<'PY'
+import sys, re
+src, dst, budget, margin = sys.argv[1:]
+s = open(src).read()
+s, n1 = re.subn(r"const DIAG_BUDGET: usize = (\d+) - ", lambda m: f"const DIAG_BUDGET: usize = {int(m.group(1)) + int(budget)} - ", s, count=1)
+s, n2 = re.subn(r"(DIAG-DERIVED:.*budget=)(\d+) margin=(-?\d+)", lambda m: f"{m.group(1)}{int(m.group(2)) + int(budget)} margin={int(m.group(3)) + int(margin)}", s, count=1)
+if not (n1 and n2):
+    sys.exit(f"fixture setup failed: DIAG_BUDGET {n1}, DIAG-DERIVED {n2} — this test needs updating")
+open(dst, "w").write(s)
+PY
+}
+cp "$SRC" "$work/plain.rs"
+# GIT_CEILING_DIRECTORIES = $work's PARENT pins "not in a checkout" to $work itself (git will not
+# climb INTO a ceiling, so naming $work would still let it look above). gate.sh exports
+# TMPDIR=$ROOT/tmp, which is INSIDE the repo, so without the ceiling git discovery climbs out of
+# $work, finds the repo, and this arm tests nothing it claims to (review of #585).
+out="$(GIT_CEILING_DIRECTORIES="$(dirname "$work")" "$CHK" "$work/plain.rs" 2>&1)"
+case "$out" in *"unavailable (not in a git checkout)"*) ok "no repo: says it cannot see" ;;
+  *) no "no repo: wanted 'unavailable (not in a git checkout)' — $out" ;; esac
+if G init -q && roomy 2 2 && G add m.rs && G commit -qm a && cp "$SRC" "$g/m.rs" && G commit -qam b; then
+  out="$("$CHK" "$g/m.rs" 2>&1)"; rc=$?
+  case "$rc:$out" in 0:*"trend: -2 B at "*) ok "committed shrink reported with its sign" ;;
+    *) no "committed shrink: rc $rc — $out" ;; esac
+  roomy 4 4
+  out="$("$CHK" "$g/m.rs" 2>&1)"; rc=$?
+  case "$rc:$out" in 0:*"+4 B uncommitted vs HEAD; -2 B at "*) ok "pending change reported against HEAD" ;;
+    *) no "pending change: rc $rc — $out" ;; esac
+else
+  no "trend fixture repo setup"
+fi
 
 echo
 echo "$pass passed, $fail failed"

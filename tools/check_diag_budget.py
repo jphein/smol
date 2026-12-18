@@ -79,6 +79,62 @@ def declared_widths(src: str, pattern=DECL):
     return out, None
 
 
+# #531: the TREND, not just the level. `DIAG_BUDGET` is a cliff, so the only feedback on record
+# growth used to be the build breaking at its edge — the leaf-relay cut (#382) was the one thing
+# pushing back earlier, and it did so by silently destroying fields. The margin alone is a number
+# nobody watches; the margin AND how far the last change moved it is a trend the next author sees at
+# the moment they can act on it. Git already holds every previous `DIAG-DERIVED:` line, so this needs
+# no new state. It is INFORMATIONAL: no history (a shallow CI clone, a mktemp copy) prints that it
+# could not see, never a fake "no change", and never changes the exit code.
+TREND_DEPTH = 50
+
+
+def _git(cwd, *args):
+    import subprocess
+    try:
+        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def _margin_of(text):
+    m = DERIVED_DECL.search(text or "")
+    if not m:
+        return None
+    for tok in m.group(1).split():
+        k, _, v = tok.partition("=")
+        if k == "margin" and v.lstrip("-").isdigit():
+            return int(v)
+    return None
+
+
+def margin_trend(path: str, margin: int) -> str:
+    """' -15 B at abc1234 2026-08-27' —the last committed move of the margin, plus any pending one."""
+    d = str(Path(path).resolve().parent)
+    top = _git(d, "rev-parse", "--show-toplevel")
+    if not top:
+        return " unavailable (not in a git checkout)"
+    d = top.strip()  # pathspecs below are toplevel-relative; `-C <subdir>` would re-root them
+    rel = str(Path(path).resolve().relative_to(Path(d).resolve()))
+    parts = []
+    head = _margin_of(_git(d, "show", f"HEAD:{rel}"))
+    if head is not None and head != margin:
+        parts.append(f"{margin - head:+d} B uncommitted vs HEAD")
+    log = _git(d, "log", f"-n{TREND_DEPTH}", "--format=%h %ad", "--date=short",
+               "-GDIAG-DERIVED:", "HEAD", "--", rel) or ""
+    for line in log.splitlines():
+        sha, _, day = line.partition(" ")
+        after = _margin_of(_git(d, "show", f"{sha}:{rel}"))
+        before = _margin_of(_git(d, "show", f"{sha}^:{rel}"))
+        if after is not None and before is not None and after != before:
+            parts.append(f"{after - before:+d} B at {sha} {day}")
+            break
+    if not parts:
+        return " unavailable (no committed margin change visible in this checkout's history)"
+    return f" {'; '.join(parts)}"
+
+
 def main() -> int:
     path = sys.argv[1] if len(sys.argv) > 1 else "rust/clock/src/net/mode.rs"
     try:
@@ -259,7 +315,8 @@ def main() -> int:
               file=sys.stderr)
         for line in fail:
             print(f"  {line}", file=sys.stderr)
-        print(f"  budget={budget}  core={core}  margin={margin}", file=sys.stderr)
+        print(f"  budget={budget}  core={core}  margin={margin}  trend:{margin_trend(path, margin)}",
+              file=sys.stderr)
         print("  This record is a CLIFF: over budget, encode_publish publishes NOTHING and a",
               file=sys.stderr)
         print("  healthy board looks dead. Re-derive, don't guess (#306).", file=sys.stderr)
@@ -269,6 +326,7 @@ def main() -> int:
           f"({len(a_keys)} positional + {len(t_keys)} protected fields, "
           f"{sum(p.count('{}') for _, p in actual)} values, "
           f"literal {lit} B)")
+    print(f"  DIAG margin trend:{margin_trend(path, margin)}")
     return 0
 
 

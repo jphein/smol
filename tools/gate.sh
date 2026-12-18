@@ -412,8 +412,8 @@ if [ "$run_fw" = 1 ]; then
   # #382: and now the sabotage harness actually RUNS. It has existed since #306 and this gate
   # only ever MENTIONED it — the comment above said "proves each arm can fail" while nothing
   # executed it, which is the precise distinction the merge-guard step below calls "the difference
-  # between 'the guard HAS a self-test' and 'the self-test RUNS'". 18 arms, mktemp copies only,
-  # no network, ~2 s.
+  # between 'the guard HAS a self-test' and 'the self-test RUNS'". 21 arms, mktemp copies only (the #531
+  # trend arms use a throwaway repo there), no network, ~2 s.
   #
   # It is wired here rather than in a sweep because this gate's own DIAG check was just extended
   # (the DERIVED read-out), and an unrun harness would have made those new arms decorative — a
