@@ -1295,6 +1295,16 @@ if [ "$run_host" = 1 ]; then
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_board_consts"
   fi
+
+  # The tag diff's three outcomes (match / DRIFT / UNREAD) stay apart, and a real drift does not
+  # end the run early (fw gate 2026-12-19: a failed blob fetch printed as DRIFT in three jobs).
+  # Host arm only: it clones the public upstream once, and the live check above runs in every arm.
+  step "tapstone vendor check self-test (match, drift, unread)"
+  if out=$("$ROOT/tools/test_tapstone_vendor.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_tapstone_vendor"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_tapstone_vendor"
+  fi
 fi
 
 if [ "$run_hand" = 1 ]; then

@@ -189,10 +189,12 @@ fetch_upstream() {
   # trap naming a local that is gone fails the whole script AFTER every layer passed (CI, 2026-09-27:
   # "tmp: unbound variable", exit 1, on a green check).
   FETCH_TMP="$(mktemp -d)"
-  trap 'rm -rf "$FETCH_TMP"' EXIT
+  trap 'rm -rf "${FETCH_TMP:-}" "${UP_TMP:-}"' EXIT
   local tmp="$FETCH_TMP"
-  # Bare + blobless: refs and tags only, blobs on demand for the handful of files diffed.
-  if git clone --quiet --bare --filter=blob:none "$UPSTREAM_URL" "$tmp/tapstone-game.git" 2>/dev/null; then
+  # Bare and FULL (about 12 MB): every object in one transfer that succeeds or fails as a whole.
+  # It was blobless, which fetched each diffed file's bytes on demand, ~40 separate round trips
+  # per job; one failing among them read as DRIFT (fw gate 2026-12-19, three jobs, one commit).
+  if git clone --quiet --bare "$UPSTREAM_URL" "$tmp/tapstone-game.git" 2>/dev/null; then
     git -C "$tmp/tapstone-game.git" remote set-url origin "$UPSTREAM_URL"
     TAPSTONE_DIR="$tmp/tapstone-game.git"
     echo "note: fetched $UPSTREAM_URL for the tag diff"
@@ -343,16 +345,35 @@ case "$MODE" in
       echo "FATAL: tag '$TAG' is pinned but does not exist in $TAPSTONE_DIR. The pin names nothing." >&2
       rc=1
     else
+      # One file for the upstream bytes: a file, not $( ), which strips trailing newlines.
+      UP_TMP="$(mktemp)"
+      trap 'rm -rf "${FETCH_TMP:-}" "${UP_TMP:-}"' EXIT
       for crate in "${CRATES[@]}"; do
         crate_cfg "$crate"
         m="$(manifest_of "$crate")"; dir="$REPO/rust/$crate"
-        drift=0
+        drift=0; unread=0
         mapfile -t vend < <(listed_files "$m")
         for f in "${vend[@]}"; do
           [[ " ${SMOL_OWN[*]} " == *" $f "* ]] && continue
-          if ! at_rev "$TAG" "$crate" "$f" | diff -q - "$dir/$f" >/dev/null 2>&1; then
+          # Three outcomes, kept apart (fw gate 2026-12-19: a failed on-demand blob fetch printed
+          # as DRIFT on a different file in each of three jobs on one commit; the bytes matched).
+          # The path is resolved from TREES, which a blobless clone holds, so "absent at the tag"
+          # needs no fetch; only reading the bytes can fail for a reason that is not drift.
+          up="$(upstream_path "$crate" "$f")"
+          if ! git -C "$TAPSTONE_DIR" rev-parse --verify --quiet "$TAG:$up" >/dev/null 2>&1; then
+            echo "DRIFT: $crate/$f does not exist in tapstone-game at $TAG ($up)" >&2
+            drift=1; continue
+          fi
+          if ! at_rev "$TAG" "$crate" "$f" > "$UP_TMP"; then
+            echo "UNREAD: $crate/$f: git show $TAG:$up failed in $TAPSTONE_DIR. A fetch or read" >&2
+            echo "        error, NOT drift: the tag diff could not see this file. Rerun." >&2
+            unread=1; continue
+          fi
+          if ! diff -q "$UP_TMP" "$dir/$f" >/dev/null 2>&1; then
             echo "DRIFT: $crate/$f differs from tapstone-game $TAG" >&2
-            at_rev "$TAG" "$crate" "$f" | diff -u - "$dir/$f" | head -40 >&2
+            # `|| true`: diff exits 1 on a difference, and under `set -eo pipefail` this bare
+            # pipeline used to end the whole script at the FIRST drift, hiding the rest.
+            diff -u "$UP_TMP" "$dir/$f" | head -40 >&2 || true
             drift=1
           fi
         done
@@ -362,7 +383,13 @@ case "$MODE" in
           echo "DRIFT: $crate/$f exists upstream at $TAG but is neither vendored nor declared excluded." >&2
           drift=1
         done < <(upstream_list "$TAG")
-        if [[ $drift -eq 0 ]]; then echo "ok: $crate matches tapstone-game at $TAG"; else rc=1; fi
+        if [[ $drift -eq 0 && $unread -eq 0 ]]; then
+          echo "ok: $crate matches tapstone-game at $TAG"
+        elif [[ $drift -eq 0 ]]; then
+          echo "UNREAD: $crate: tag diff INCOMPLETE (no drift seen in what could be read)" >&2; rc=1
+        else
+          rc=1
+        fi
       done
       # ── Layer 3: has upstream moved past the pin? A NOTE. ────────────────────────────────────
       main_ref="$(upstream_main || true)"
