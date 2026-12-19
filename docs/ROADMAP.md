@@ -91,6 +91,9 @@ maintained because work is filed against them:
 §5's decision entries still reference "§2"; read those references as "whatever the epics above say
 today", which is the point of replacing a snapshot with a pointer.
 
+**2026-12-18:** #335 and #347 were closed in the issue sweep and parked in §6
+([smol-335](#smol-335), [smol-347](#smol-347)) with their last known state; reopen either to resume.
+
 
 ## 3. 🟡 SPEC'D / QUEUED — designed, not yet built
 
@@ -253,6 +256,287 @@ get today's rather than 2026-08-01's.
 - [x] **D12 — Multi-hop #13 + self-healing #14** · *SHIPPED — #14 (election #76) + #13 (routed
   multi-hop, PR #123, merged 2026-07-14; first routed frame hardware-proven). Throughput +
   observability follow-ups: #126 / #124.*
+
+## 6. 📦 PARKED BACKLOG — the open issues as of 2026-12-18
+
+On 2026-12-18 every open issue in this repo was triaged. Defects with a near-term fix stayed open as
+issues, each with a `due:` label. Everything below is a feature, design, epic, evaluation or
+bench-gated item with no PR planned in the next two weeks. Each one was closed with a pointer to its
+entry here, so the idea and its last known state survive in one place instead of in 60 open tabs.
+
+**Read every line as "as of 2026-12-18".** This is an index, not a status claim (see the preamble):
+the issue thread behind each entry holds the evidence, and a closed issue can be reopened. To pick
+one up, reopen its issue (or open a new one that links it), and delete the entry here in the same
+PR. Entries marked **(blocked on hardware)** wait on a board, a part or a bench reading that nobody
+can produce from a keyboard.
+
+### 6.1 Mesh protocol and election
+
+#### smol-510
+**ONE HELLO frame decision, not three.** `HELLO` is exactly full (16 bytes). #278's `cc` bit,
+#165's `txcost` echo, #377's gateway class and a fourth rider (a leaf saying what it is) all need a
+field, so they are one frame decision and one fleet-compatibility event. Design only, post-STEP-T.
+
+#### smol-278
+**smol must speak ELECT.** The watch shipped channel election and holds it observe-only; the
+remaining work is in smol. Waits on the frame decision (smol-510).
+
+#### smol-377
+**Measured gateway class from NVS crown history** (batman-adv's advertised class, but measured).
+Waits on smol-510.
+
+#### smol-165
+**Best-relay selection for a stranded leaf via link ETX** (the #13 multi-hop throughput tail).
+Waits on smol-510.
+
+#### smol-269
+**Dynamic mesh channel follows the crown AP (rung-3 Tier 2).** A deferred fallback: needed only when
+no crown candidate can reach a co-channel AP, which is not the current fleet's topology.
+
+#### smol-180
+**Asymmetric leaf→crown-link drag auto-policy.** The automatic half of #155 (the operator lever
+shipped in PR #175). Deferred behind the #204 self-heal.
+
+#### smol-202
+**Consume the ESP-NOW unicast TX-status callback** (delivery truth on RELAYACK/OTAN/Cast). The API
+arrived with the esp-wifi bump; the block moved with STEP B rather than lifting.
+
+#### smol-190
+**Transport auth: group HMAC-SHA256 rung.** Wave 1's soak cannot run as written: the `mac_ok` /
+`mac_fail` counters are invisible on leaves (smol-382).
+
+#### smol-122
+**Gateway flush period 30 → 20 s, plus the recovery-churn residual.** Gated on a power/airtime soak,
+and the flush path sits inside STEP T's commit boundary.
+
+#### smol-35
+**Verify a cross-channel roam** (gateway changes channel → leaves re-scan and re-lock). Needs
+physical hands on a house AP (or a targeted deauth), so it waits for a planned bench session.
+
+### 6.2 Diagnostics
+
+#### smol-382
+**Leaf-path truncation hides `elect=` for leaves.** Relayed leaf DIAG records are cut before the
+`elect=` field. A shedding-order design problem; the bench witness is not available on the current
+fleet (correction of 2026-08-28).
+
+#### smol-531
+**Nothing pushes back on DIAG record growth** (325 → 389 B in 25 days). Decides whether smol-382
+comes back in a year.
+
+#### smol-536
+**A flush-duration DIAG value.** The one instrument that would let #89's C2 (the ~15 s flush budget)
+be demonstrated.
+
+#### smol-89
+**OTA-path yield constraints (STEP T acceptance).** C1–C4 were judged after the v1447 roll; C2 stays
+open until smol-536 exists.
+
+### 6.3 Mesh ledger
+
+#### smol-185
+**delta-G-Set CRDT for multi-writer shared state.** The core landed and is host-tested, but
+`net/crdt.rs` is compiled into no firmware tier.
+
+#### smol-184
+**On-device ed25519 signing.** Ledger deployment was greenlit on 2026-07-20, sequenced after the
+HMAC rung (smol-190).
+
+#### smol-183
+**Crown-ordered tree-head checkpoint.** Core, firmware wiring and publish landed; the consume side
+remains.
+
+### 6.4 OTA
+
+#### smol-518
+**Cross-chip mesh-OTA serve does not exist.** The crown subscribes only its own chip's staged line.
+Per-chip `MAX_IMAGE_SIZE` landed (#517, 2263bbd); the crown's foreign-chip subscription and serve
+remain.
+
+#### smol-495
+**GUI flavors: mesh-OTA is compiled on all three boards and proven on none.** The fleet-payload run
+found there is no serve path at all (smol-518).
+
+#### smol-237
+**Peer-sourced leaf mesh-OTA** (an updated node relays the image to the next). Design; a stale
+`staged_raw` can produce a stale announce (#465), which the design must close first.
+
+### 6.5 GUI flavors (the superset ruling)
+
+#### smol-473
+**GUI/watch flavors must be a superset of the fleet node** (ruling of 2026-08-27). The umbrella for
+the parity gaps below; custom screens were the first confirmed gap.
+
+#### smol-498
+**HA discovery: the typed-child entity split is partial** (3 `_voltage`, 3 `_rssi`, zero `_soc`;
+docket D11). On the primary-purpose path since smol-511.
+
+#### smol-494
+**No mesh multiplayer on the GUI side.** The wire (`SNK`) is spoken; what is missing is a two-board
+head-to-head app.
+
+#### smol-493
+**smol Cast ships off by default on GUI flavors**, and its pixel path is unverified. Needs a ruling on
+giving up byte-identical builds, then a bench matrix.
+
+#### smol-492
+**HA discovery parity:** GUI flavors publish `watch/*` instead of smol's retained discovery blocks.
+The fleet already reserves the HA identities in `net/profile.rs`.
+
+#### smol-491
+**No status-LED driver** on the GUI boards (WS2812 pins declared, nothing drives them). A driver to
+port, not to write: `rust/clock/src/led.rs`.
+
+#### smol-490
+**8 of the 11 keyed-CFG keys are unhandled** on GUI flavors (only S, U and R land).
+
+### 6.6 Boards
+
+#### smol-398
+**s3-cyd (ES3C28P, node 162) as the sixth fleet target**, the first Xtensa. It took its first OTA
+(345 → 1405, cross-arch, confirmed 2026-08-26); the per-feature gaps are the s3-cyd entries below.
+
+#### smol-396
+**BoardProfile needs a third discriminator** before any smol image runs on an S3: three S3 products
+share one `(chip, has_display)` key.
+
+#### smol-484
+**s3-cyd: the xtensa stack high-water instrument is broken**, so the stack floor cannot graduate to
+Derived (`stack-paint`'s sentinel is trampled at boot).
+
+#### smol-482
+**s3-cyd: LEDC backlight dimming on GPIO45.** The GUI's brightness slider is a threshold today.
+
+#### smol-481
+**s3-cyd: enable `has-light-sleep`.** Needs a bench current reading, not just a compile.
+**(blocked on hardware: bench current meter)**
+
+#### smol-479
+**s3-cyd: battery %.** The fleet arm merged (5c1b468, PR #541: `bv=` DIAG field and a `batt_mv`
+sensor); the GUI flavor's reader remains.
+
+#### smol-478
+**s3-cyd GUI: audio in** through the ES8311's ASDOUT (phase 2; a different capture topology from the
+C6).
+
+#### smol-477
+**s3-cyd GUI: audio out is on, but its first listen is bench-gated.** Someone has to hear it, or take
+the 44100 BCLK fallback. **(blocked on hardware)**
+
+#### smol-476
+**s3-cyd fleet flavor has no audio path**, although the ES8311 and 3 W amp are fitted and the codec
+ACKs. Needs an I2S/codec module; amp enable is GPIO1, active-low.
+
+#### smol-388
+**NM-CYD-C5 (ESP32-C5) as the fifth fleet target**: a mesh member and the Zigbee companion
+(smol-399). The board OOM-panics when STA WiFi comes up (2026-08-26); the c5-cyd entries below are
+its gaps.
+
+#### smol-488
+**c5-cyd: bracket the unwitnessed surface.** Most of its matrix column is argued from shared source,
+not observed on the board. **(blocked on hardware)**
+
+#### smol-487
+**c5-cyd: the UI layout constants are placeholders**, so story playback is gated off.
+
+#### smol-486
+**c5-cyd: scope the unproven peripherals** (audio header, battery path, WS2812).
+**(blocked on hardware)**
+
+#### smol-485
+**c5-cyd: no measured ChipBudget row**, which pins `builds = false`. A first measurement exists (id176,
+2026-08-27); the row is not yet closeable. **(blocked on hardware)**
+
+#### smol-399
+**Zigbee-in-Rust: an ESP32-H2 Rust coordinator as the C5's companion radio.** H1 starts when the
+ESP32-H2 arrives (it needs ordering; the Zigbee buttons are owned).
+
+### 6.7 Battery and power — smol's primary purpose
+
+#### smol-511
+**External battery monitoring of dumb packs (59/48/36/24/12/4.2 V) → HA.** The stated primary job
+(2026-08-27). Post-STEP-T.
+
+#### smol-512
+**Fail-closed voltage publication:** a divider ratio is a calibration, so publish nothing rather than
+a plausible wrong voltage. Item 0 of smol-511.
+
+#### smol-34
+**Battery-powered smol node (1S Li → 3V3) with on-board USB-C charging.** The firmware reads battery
+voltage already; the power path is a purchase and a design call on radio duty versus runtime.
+**(blocked on hardware)**
+
+### 6.8 The Bard
+
+#### smol-347
+**Extract the Bard to its own firmware and repo** (bard.realm.watch), mesh-capable via a shared core.
+
+#### smol-304
+**Train a custom, bigger model flavored for the realm.** A weights-only swap; the RAM blocker moved
+to smol-347.
+
+#### smol-303
+**Runtime-configurable prompt/persona and an HA story trigger.** Partly delivered; the remainder needs
+a scoping call.
+
+#### smol-497
+**Two stale Bard-budget claims in the docs.** STEP T inverted the arithmetic; the clearance waits on
+a Bard-inclusive `stack-paint` peak.
+
+### 6.9 Platform, apps and stories
+
+#### smol-160
+**Custom-message platform** (any HA automation can message any board's glass): toast plus the
+firmware TTL/attention/priority residual. The persistent-screen herald shipped.
+
+#### smol-227
+**Weather on glass.** Implemented in PR #250, which is held for a hardware train.
+
+#### smol-152
+**Web emulator** running smol's real game code in the browser (WASM + canvas OLED). Stage 1 of 3.
+
+#### smol-540
+**s3-cyd RC522 scry station** (tap a card → HA event + scry screen). The firmware half was witnessed
+on the real station (esp32c6-watch PR #97, 2026-09-01).
+
+#### smol-230
+**On-device WiFi provisioning** (creds NVS record, secrets as seed, provisioning AP), backported from
+esp32c6-watch so a deployment no longer needs a per-board rebuild with baked credentials. Unstarted.
+
+#### smol-75
+**smol dollhouse:** per-room panels and tag-presence lighting (WLED). The substrate exists (custom
+screens, IO registry); the dollhouse integration layer does not.
+
+#### smol-61
+**Piezo chirp** for arrival sounds. A zero-solder alternative exists: the BLE tracker tags' own piezo.
+
+#### smol-59
+**Tell the "$9 MMO" story** (Hackaday, RustConf/Supercon). The draft is merged
+([9-dollar-mmo-story.md](9-dollar-mmo-story.md), PR #221); publishing is the maintainer's call.
+
+### 6.10 Embassy re-platform
+
+#### smol-335
+**Embassy re-platform.** STEP T is merged (b5971f4); the remaining phases are ported one by one.
+
+#### smol-513
+**Retire `tx_announce_bounded`'s `block_on`** once the Timer can live under a real executor waker.
+The brick-class panic is already fixed on main by the deadline poll loop.
+
+### 6.11 Tooling, rig and release
+
+#### smol-394
+**Releases built by a gate, not by hand** (gate → reproducible build → attach binaries). GitHub
+Actions is off for this repo by decision, so this becomes a local release script that runs the gate
+on a build host. Until then the release runbook (116af96) is the manual path.
+
+#### smol-208
+**MicroPython native `espnow` as the scriptable bench instrument.** Chosen over the NuttX port
+(#207, deferred for it); the promiscuous-mode gap is covered by an ESP-IDF sniffer PoC.
+
+#### smol-199
+**NuttX POSIX playground on a bench C3 supermini.** Build-verified, flash-unverified; draft PR #209.
+**(blocked on hardware: a spare bench C3)**
 
 ---
 
