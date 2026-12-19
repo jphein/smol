@@ -64,7 +64,9 @@ fi
 
 # ── C: a real drift in the first crate; the last crate must still be judged ────
 mkdir -p "$T/tree"
-git -C "$ROOT" ls-files -z -- tools rust | (cd "$ROOT" && xargs -0 cp --parents -t "$T/tree")
+# tar, not `git ls-files`: this must also run from a copy that is not a checkout.
+tar -C "$ROOT" --exclude=target --exclude=.git -cf - tools rust | tar -C "$T/tree" -xf - \
+  || fail "C setup: copy tools/ and rust/"
 victim="rust/tapstone-rules/src/cards.rs"
 printf '\n' >> "$T/tree/$victim"
 out="$("$T/tree/tools/tapstone_vendor.sh" --check --tapstone-dir "$T/full.git" 2>&1)"; rc=$?
