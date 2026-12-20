@@ -67,7 +67,8 @@ main; **verify the merge product.**
 > internally consistent and jointly wrong: the ratchet would have stamped a different number while
 > `RELEASES.md` said v346.
 
-**The order is: learn the number → derive the word → make `version.txt` agree.**
+**The order is: learn the number → derive the word. Leave `version.txt` alone** (#521: it is the
+hand-build fallback and stays below every release, because the OTA gate takes only a higher build).
 
 ```bash
 # 1a. LEARN the number the ratchet will use. Do not choose it.
@@ -76,7 +77,8 @@ tools/ota_publish.sh legacy-line esp32c3      # (preflight, unrelated — see §
 #   the retained staged build is the other input; `stage` prints the chosen BUILD before it publishes.
 
 # 1b. DERIVE the word from THAT number (never from version.txt, never by continuing a pattern).
-# 1c. THEN set version.txt to match, so a non-stage build reports the same lineage.
+# 1c. Do NOT bump version.txt. A hand build stamped with the release number would refuse that
+#     release's OTA (ota.rs refuses build <= BUILD_NUMBER). tests/version_names.rs pins it (#521).
 ```
 
 **Derive the name from the number the ratchet chose** — `version_name_for()` in

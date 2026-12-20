@@ -20,7 +20,7 @@ Ranked. When two sources disagree, the higher one wins.
 | Rank | Source | Authoritative for |
 |---|---|---|
 | 1 | **The tree** — `rust/clock/src/**`, `ha/`, `tools/` | What the code actually does. A `const` beats a paragraph. |
-| 2 | **`rust/clock/version.txt`** | The released fleet build number. Nothing else. |
+| 2 | **the run records at the bottom of `docs/RELEASE-RUNBOOK.md`** | The released fleet build number (`choose_build`'s output at the cut). **Not** `rust/clock/version.txt`: that is the hand-build fallback stamp, kept below every release on purpose (#521). |
 | 3 | **`docs/superpowers/specs/` + `plans/`** | Measured numbers — RAM geometry, timings, verification outcomes. **But see the projection trap below** — a spec contains both estimates and measurements, and they look identical. |
 | 4 | **`docs/protocol.md`** | The wire. Byte layouts, CFG keys, MQTT topics. The best-maintained doc in the repo — treat a conflict with it as a bug in the *other* doc. |
 | 5 | **Closed issues + merged PRs** (`gh issue view`, `gh pr view`) | Whether something shipped, and when. PR bodies carry the measured tables. |
@@ -460,9 +460,10 @@ wedged rather than a broker problem. **When two signals disagree, trust the one 
 
 The single most contradiction-prone fact in the repo. Two independent traps:
 
-1. **The released build is `rust/clock/version.txt`** — currently `345`. It is *not*
-   `git rev-list --count HEAD` (that's only `build.rs`'s fallback when neither the file nor
-   `SMOL_BUILD_NUMBER` is set, and it reads much higher). Bench builds are stamped with arbitrary
+1. **The released build is `choose_build`'s output at the cut (the first versioned release is `1447 Molten Hammer`, `docs/RELEASES.md`).** It is *not*
+   `rust/clock/version.txt` (#521): that file is only what a build WITHOUT `SMOL_BUILD_NUMBER`
+   stamps, and it stays below every release so a hand-flashed board still accepts the release OTA
+   (`rust/clock/tests/version_names.rs` pins it). Bench builds are stamped with arbitrary
    high `SMOL_BUILD_NUMBER` **canary pins** (902, 903, 905, 950 …) so they out-rank the fleet's
    monotonic OTA gate — see #128. A number in the 900s in a doc is almost certainly a canary pin,
    not a release.
@@ -478,7 +479,8 @@ The single most contradiction-prone fact in the repo. Two independent traps:
    Furnace*). Note #218 **changed this formula** — it now uses direct modulo, not sigil's `>>8`
    — so any sigil name written before 2026-07-20 is suspect and must be recomputed.
 
-**Rule: never put a live build number in prose.** Point at `version.txt` instead. If you must
+**Rule: never put a live build number in prose.** Point at the run records in `docs/RELEASE-RUNBOOK.md`
+instead (never at `version.txt`, #521). If you must
 name one, name it *with* its sigil word so the pair self-checks.
 
 ### Never enumerate the fleet

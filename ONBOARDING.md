@@ -185,9 +185,10 @@ Full toolchain + gotchas: **[`docs/BUILDING.md`](docs/BUILDING.md)**. TL;DR for 
 3. **Version identity:** `build.rs` embeds `BUILD_HASH` + `BUILD_NUMBER` →
    `names.rs::version_name()`, a forge-realm sigil name. The number is the OTA monotonicity gate;
    the name is the boot-splash reveal. Two things to get right:
-   * **`BUILD_NUMBER` is the committed ratchet in `rust/clock/version.txt`** (currently `345`), or a
-     `SMOL_BUILD_NUMBER` override. `git rev-list --count HEAD` is only build.rs's *fallback* when
-     neither exists, and it reads much higher.
+   * **`BUILD_NUMBER` is `SMOL_BUILD_NUMBER` when set**: on the release path that is `choose_build`'s output at the cut (the first versioned release is `1447 Molten Hammer`, `docs/RELEASES.md`).
+     Without it, build.rs falls back to `rust/clock/version.txt`, the HAND-BUILD stamp, which stays
+     below every release on purpose (#521): the OTA gate takes only a higher build, so a hand-flashed
+     board still takes the release back over the air. `version.txt` is never the released number.
    * **The name is computable, so a mismatched pair is a bug:** `noun = FORGE.nouns[n % 20]`,
      `adj = FORGE.adjectives[(n / 20) % 20]`. So **345 → "Riveted Furnace"** and **56 → "Carbonized
      Quench"** — *not* "Hammer", which this line said until 2026-07-27, because **#218 replaced the
