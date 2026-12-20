@@ -50,6 +50,10 @@
 #   tools/status_check.sh                  # fetch issue #148's live body and check it
 #   tools/status_check.sh --body-file F    # check a local copy (used to prove it can fail)
 #   tools/status_check.sh --issue N        # check a different issue's annotations
+#   tools/status_check.sh --json [...]     # one JSON object on stdout, same exit codes (#581):
+#     {issue, source: live|file, total, passed, failed, error, claims: [{line, kind, args,
+#      anchor, ok, reason}]}. For a machine caller (the plan). Exit 2 still prints only to
+#     stderr: when the instrument could not run there is no verdict to encode.
 set -uo pipefail
 
 ISSUE="${SMOL_STATUS_ISSUE:-148}"
@@ -57,30 +61,63 @@ BODY_FILE=""
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PASS=0; FAIL=0
 FAILED_CLAIMS=()
+JSON=0
+SOURCE=live
+# #581: one record per claim for --json: line, kind, a1, a2, ok, reason, anchor (\x1f-separated)
+RECS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --body-file) BODY_FILE="${2:-}"; shift 2 ;;
     --issue)     ISSUE="${2:-}"; shift 2 ;;
-    -h|--help)   sed -n '2,48p' "$0"; exit 0 ;;
+    --json)      JSON=1; shift ;;
+    -h|--help)   sed -n '2,/^set -uo pipefail/p' "$0" | sed '$d'; exit 0 ;;
     *)           echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-ok()   { printf '  \033[32mPASS\033[0m  %s\n' "$1"; PASS=$((PASS+1)); }
-bad()  { printf '  \033[31mFAIL\033[0m  %s\n' "$1"; FAIL=$((FAIL+1)); FAILED_CLAIMS+=("$1"); }
+# rec OK MESSAGE — keep the claim for --json. The reason is the message minus the label: every
+# bad() call is `bad "$label  [reason]"`, so the bracket text is the reason, verbatim.
+rec() {
+  local reason="${2#"$label"}"
+  reason="${reason#  [}"; reason="${reason%]}"
+  RECS+=("$LINE_NO"$'\x1f'"$kind"$'\x1f'"${a1:-}"$'\x1f'"${a2:-}"$'\x1f'"$1"$'\x1f'"$reason"$'\x1f'"$anchor")
+}
+say()  { [ "$JSON" -eq 1 ] || echo "$@"; }
+ok()   { [ "$JSON" -eq 1 ] || printf '  \033[32mPASS\033[0m  %s\n' "$1"; PASS=$((PASS+1)); rec 1 "$1"; }
+bad()  { [ "$JSON" -eq 1 ] || printf '  \033[31mFAIL\033[0m  %s\n' "$1"; FAIL=$((FAIL+1)); FAILED_CLAIMS+=("$1"); rec 0 "$1"; }
+
+# emit_json [ERROR] — the --json verdict: one object on stdout
+emit_json() {
+  printf '%s\x1e' "${RECS[@]+"${RECS[@]}"}" | python3 -c '
+import json, sys
+issue, source, err = sys.argv[1:4]
+claims = []
+for r in sys.stdin.read().split("\x1e"):
+    if not r:
+        continue
+    line, kind, a1, a2, ok, reason, anchor = r.split("\x1f")
+    claims.append({"line": int(line), "kind": kind, "args": [a for a in (a1, a2) if a],
+                   "anchor": anchor, "ok": ok == "1", "reason": "" if ok == "1" else reason})
+passed = sum(c["ok"] for c in claims)
+print(json.dumps({"issue": issue, "source": source, "total": len(claims), "passed": passed,
+                  "failed": len(claims) - passed, "error": err or None, "claims": claims},
+                 ensure_ascii=False))
+' "$ISSUE" "$SOURCE" "${1:-}"
+}
 
 # ── obtain the body ───────────────────────────────────────────────────────────────────────────
 if [ -n "$BODY_FILE" ]; then
   [ -r "$BODY_FILE" ] || { echo "cannot read $BODY_FILE" >&2; exit 2; }
   BODY="$(cat "$BODY_FILE")"
-  echo "── checking #$ISSUE annotations from LOCAL FILE $BODY_FILE"
+  SOURCE=file
+  say "── checking #$ISSUE annotations from LOCAL FILE $BODY_FILE"
 else
   command -v gh >/dev/null || { echo "gh CLI not found" >&2; exit 2; }
   BODY="$(gh issue view "$ISSUE" --repo "${SMOL_REPO:-jphein/smol}" --json body --jq '.body' 2>/dev/null)" \
     || { echo "could not fetch issue #$ISSUE body" >&2; exit 2; }
   [ -n "$BODY" ] || { echo "issue #$ISSUE body is empty" >&2; exit 2; }
-  echo "── checking #$ISSUE annotations (live body)"
+  say "── checking #$ISSUE annotations (live body)"
 fi
 
 # ── parse ─────────────────────────────────────────────────────────────────────────────────────
@@ -166,8 +203,14 @@ while IFS= read -r line; do
 done <<< "$BODY"
 
 # ── verdict ───────────────────────────────────────────────────────────────────────────────────
-echo
 TOTAL=$((PASS+FAIL))
+if [ "$JSON" -eq 1 ]; then
+  if [ "$TOTAL" -eq 0 ]; then
+    emit_json "NO CHECKS FOUND in #$ISSUE: the annotations were removed, or the parser is broken."; exit 1
+  fi
+  emit_json; [ "$FAIL" -eq 0 ] || exit 1; exit 0
+fi
+echo
 if [ "$TOTAL" -eq 0 ]; then
   echo "NO CHECKS FOUND in #$ISSUE — the annotations were removed, or the parser is broken." >&2
   echo "Either way this tool is no longer guarding anything, so that is a failure, not a pass." >&2

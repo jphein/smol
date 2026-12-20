@@ -1105,6 +1105,14 @@ if [ "$run_host" = 1 ]; then
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "station voice read-only"
   fi
+  # #581: status_check.sh --json is the plan-facing form of the #148 check. Offline (--body-file
+  # fixtures, no gh), so it runs in the host half.
+  step "status_check --json regression suite (#581)"
+  if out=$("$ROOT/tools/test_status_check.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_status_check"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_status_check"
+  fi
   # tapstone#132: the S3 station's stack-headroom checker can read both Xtensa prologue forms (its
   # ELF arm runs in `hand`, which has the toolchain). Text only.
   step "station stack-headroom checker self-test (tapstone#132)"
