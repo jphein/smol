@@ -19,8 +19,8 @@ are in the verifying comment on smol#549. The C3 arm has not run on hardware yet
 - **The C3 stays the lint arm; the S3 is compiled by its own job.** The S3 is `builds = false` in
   `tools/build-matrix.toml`, so the `firmware` job checks and lints the gateway only as
   `c3-tapstone-gw`. This folder is declared as `[hand_build.s3-tapstone-gw]`: the recipe comes from
-  the manifest, `build_matrix.py check` holds this folder to it, and the fw-gate job **`hand builds`**
-  (smol#548) installs the pinned espup toolchain and compiles it on every push with
+  the manifest, `build_matrix.py check` holds this folder to it, and the merge gate
+  (smol#548; CLAUDE.md "The merge gate") compiles it on serialhub, which has the pinned espup toolchain, with
   `tools/gate.sh hand` → `tools/build_hand.sh`. That build uses CI's throwaway `GROUP_KEY`, so it
   proves the image compiles and links, never that it works: the bench below is still the test.
 

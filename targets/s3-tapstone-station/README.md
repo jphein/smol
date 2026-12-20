@@ -38,8 +38,8 @@ with another group key sees the arena's frames as `BadTag`. The deck tables are 
 `rust/clock/build.rs` from `rust/tapstone-decks/decks/*.toml`, and a deck file it can't parse
 fails the build.
 
-On the C3 the same tier is CI's lint arm: a headless seat with no screens. fw-gate's
-`hand builds` job compiles this folder's S3 recipe with CI's throwaway key.
+On the C3 the same tier is CI's lint arm: a headless seat with no screens. `tools/gate.sh hand`
+(the merge gate, on serialhub) compiles this folder's S3 recipe.
 
 ## Screens (tapstone decision 0032)
 

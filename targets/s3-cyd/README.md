@@ -81,8 +81,8 @@ A human watched this board do all of it. **Verified on hardware, in the flavor n
 - **CI cannot build this chip.** `[chip.esp32s3] builds = false` — the *only* remaining blocker
   is the runner toolchain (espup's `esp` channel is not on GitHub runners). Everything else —
   manifest pins, the `linkall.x` + `opt_level` workaround (#408/#409), the display arm, the
-  measured budget row — is done. `.github/workflows/xtensa-spike.yml` has shown a stock runner
-  provisioning and building it.
+  measured budget row — is done. The nightly publisher (`release-targets.yml`, `s3-target`)
+  provisions espup in-job; the merge gate compiles the S3 hand builds on serialhub.
 - ~~No A/B OTA roll yet.~~ **✅ OTA citizenship confirmed, 2026-08-26** — id 162 took build
   **345 → 1405 over the air**: slot flip, `ota=confirmed:1405`, self-test passed, no rollback
   (~40 s for 1 MB). **The fourth silicon family is a full fleet citizen**, and this is the first
