@@ -25,8 +25,8 @@ re-tests its checkable claims and exits non-zero),
 overstated. Verification legend: 🟢 hardware-verified · 🟡 compile/spec-verified, not fully
 exercised on hardware · ⚪ design only.
 
-**The released build number is [`rust/clock/version.txt`](../rust/clock/version.txt) — read it
-there, not here.** This paragraph used to name the number and its sigil word ("v345 Riveted
+**The released build number is in the run records of [`docs/RELEASE-RUNBOOK.md`](RELEASE-RUNBOOK.md) — read it
+there, not here** (not in `rust/clock/version.txt`, which is the hand-build fallback, #521). This paragraph used to name the number and its sigil word ("v345 Riveted
 Furnace"). Both were correct, and both were a **second statement of a fact the tree already
 holds** — so the next release bump would have made this document wrong without touching it. The
 formula below is durable; the answer is not, so the answer is no longer written down. (#232's and

@@ -77,6 +77,33 @@ fn the_documented_version_name_controls_all_reproduce() {
     }
 }
 
+/// #521: the first versioned release (#335). `choose_build()` is `max(commit-count,
+/// retained-staged + 1)`, so every later release is higher than this one.
+const FIRST_VERSIONED_RELEASE: u32 = 1447;
+
+/// #521: `version.txt` is the HAND-BUILD fallback number and nothing else. The release path
+/// never reads it (`SMOL_BUILD_NUMBER` from `choose_build` wins in `build.rs`'s `env_or_file`).
+///
+/// It must stay BELOW every release, and that is a property, not neglect: the OTA monotonicity
+/// gate refuses any announce with `build <= BUILD_NUMBER` (`ota.rs`, spec §4b-1). A hand-flashed
+/// bench board takes the release back over the air only while its own stamp is lower. Bumping
+/// the file to the release number at a cut (the old runbook step) would strand every board
+/// hand-flashed after that cut until the NEXT release.
+#[test]
+fn version_txt_stays_below_every_release_so_a_hand_build_takes_the_release_ota() {
+    let raw = include_str!("../version.txt");
+    let n: u32 = raw
+        .trim()
+        .parse()
+        .expect("version.txt holds one decimal number");
+    assert!(
+        n < FIRST_VERSIONED_RELEASE,
+        "version.txt is {n}, not below the first release {FIRST_VERSIONED_RELEASE}: a hand build \
+         would refuse the release OTA (ota.rs refuses build <= BUILD_NUMBER). version.txt is the \
+         hand-build fallback, never the release number (#521)"
+    );
+}
+
 /// The near-miss, asserted directly so it cannot be re-learned the expensive way.
 ///
 /// These two builds share a noun and differ only in adjective. Anyone checking a release name by

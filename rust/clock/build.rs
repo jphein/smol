@@ -3,9 +3,10 @@
 //! Emits two compile-time env vars the crate reads via `env!`:
 //!   * `BUILD_HASH`   — git short hash (e.g. `"e4f5a6b"`). Falls back to `"nogit"` (#420),
 //!     which names the ABSENCE of an identity rather than standing in for one.
-//!   * `BUILD_NUMBER` — the COMMITTED RELEASE ratchet, read from `version.txt`; shown as
-//!     `v<N>`. Falls back to `"0"` only when that file is missing or empty — which in
-//!     practice never happens, since it is tracked. (This line used to say "monotonic build
+//!   * `BUILD_NUMBER` — `SMOL_BUILD_NUMBER` when set (the release path sets it from
+//!     `choose_build`), else `version.txt`, the HAND-BUILD fallback (#521: it stays below every
+//!     release so a hand-flashed board still takes the release OTA); shown as `v<N>`. Falls back
+//!     to `"0"` only when that file is missing or empty — which in practice never happens. (This line used to say "monotonic build
 //!     count (`git rev-list --count HEAD`)"; #218 replaced the git count with the ratchet
 //!     because the count is BRANCH-relative. The sigil version NAME is seeded from this
 //!     NUMBER, not from the hash, which the old wording above also got wrong.)
@@ -67,8 +68,10 @@ fn main() {
     // #218: the build NUMBER is a COMMITTED ratchet (`version.txt`), NOT `git rev-list
     // --count` — the count is BRANCH-relative, so a newer canary off a side branch stamps
     // a LOWER number than the deployed release and reads as a rollback on every dashboard.
-    // The ratchet is content-ordered + bumped on release. Precedence: env (archive/pipeline)
-    // > version.txt > fallback.
+    // #521: the release number comes from the pipeline's env (`choose_build`); `version.txt` is
+    // the hand-build fallback, NOT bumped on release, and kept below every release so the OTA
+    // gate (build > BUILD_NUMBER) still lets a hand-flashed board take the release.
+    // Precedence: env (archive/pipeline) > version.txt > fallback.
     let number = env_or_file("SMOL_BUILD_NUMBER", "version.txt").unwrap_or_else(|| "0".to_string());
     // #218: honest dev marker. A build is a RELEASE only when the ship pipeline says so
     // (`SMOL_RELEASE=1`); every other build (local / canary) is dev and displays
