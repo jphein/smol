@@ -87,6 +87,12 @@ mk cargo-noelf 'exit 0'                                                    # "bu
 mk cargo-elf 'for a; do [ "$p" = --target ] && t=$a; p=$a; done
 [ "$1" = "+esp" ] && [ "$2" = "--version" ] && exit 0
 mkdir -p "$CARGO_TARGET_DIR/$t/release"; : > "$CARGO_TARGET_DIR/$t/release/clock"'
+# Fake rustcs for case 5 (the pinned fork). rustc-pin reports the pin, so cases 4's builds reach
+# the ELF checks; rustc-old reports another fork release; rustc-none has no `+esp` at all.
+mk rustc-pin 'echo "rustc 1.95.0-nightly (abc123 2026-01-01) (1.95.0.0)"'
+mk rustc-old 'echo "rustc 1.94.0-nightly (def456 2025-11-01) (1.94.0.0)"'
+mk rustc-none 'exit 1'
+export RUSTC="$scratch/rustc-pin"
 export CARGO_TARGET_DIR="$scratch/target"
 if out="$(CARGO="$scratch/cargo-none" "$BH" s3-tapstone-gw 2>&1)"; then
   oops "a missing +esp toolchain exited 0: $out"
@@ -110,6 +116,23 @@ if out="$(CARGO="$scratch/cargo-elf" "$BH" s3-tapstone-gw 2>&1)"; then
     *) oops "positive control passed without the count line: $out" ;; esac
 else
   oops "positive control failed: $out"
+fi
+
+# ── 5. the esp toolchain must be EXACTLY the pinned fork (smol#600 follow-up, Sen 12-20) ──────────
+# fw-gate.yml's hand_builds job asserted `rustc +esp` reports the pinned Xtensa release before
+# building. With Actions retired on jphein repos, that assertion lives here: an `esp` channel from
+# another espup run compiles, links and reads green while building with a different compiler.
+if out="$(RUSTC="$scratch/rustc-old" CARGO="$scratch/cargo-elf" "$BH" s3-tapstone-gw 2>&1)"; then
+  oops "an esp toolchain at another release exited 0: $out"
+else
+  case "$out" in *"1.94.0.0"*"1.95.0.0"*) note "an esp toolchain at another release is refused, naming both" ;;
+    *) oops "wrong-release toolchain, wrong reason: $out" ;; esac
+fi
+if out="$(RUSTC="$scratch/rustc-none" CARGO="$scratch/cargo-elf" "$BH" s3-tapstone-gw 2>&1)"; then
+  oops "an unreadable esp rustc version exited 0: $out"
+else
+  case "$out" in *"pinned"*) note "an unreadable esp rustc version is a failure, not a pass" ;;
+    *) oops "unreadable version, wrong reason: $out" ;; esac
 fi
 
 printf '\n   %d ok, %d failed\n' "$pass" "$fail"

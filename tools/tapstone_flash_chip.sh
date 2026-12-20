@@ -4,8 +4,8 @@
 # tools/gate.sh fw measures it on the canonical chip (the C3) against the ELF its stack arm already
 # built. The S3 is where the shrine runs, and it runs heavier: its `opt_level = 2` workaround
 # (#398/#409) costs ~32% more .text. On 2026-09-27 at rules-v0.2.2 that was +51,832 B of 65,536 B,
-# 13.7 KB of headroom, and only a human on familiar measured it. `tools/gate.sh hand` (CI job
-# `hand builds`, which has the Xtensa toolchain) runs this for the S3, so the tighter chip is gated.
+# 13.7 KB of headroom, and only a human on familiar measured it. `tools/gate.sh hand` (the merge
+# gate runs it on serialhub, which has the Xtensa toolchain) runs this for the S3, so the tighter chip is gated.
 #
 # It builds TWO images from `build_matrix.py chip-recipe <chip>`, not from a copy of the chip's
 # knobs:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# #338 THE GATE. One script, run identically by CI (.github/workflows/fw-gate.yml) and by a human
-# before pushing. It exists because the multi-tier gate everyone cited was PROSE in ONBOARDING.md —
+# #338 THE GATE. One script, run identically by the merge gate on serialhub (CLAUDE.md, "The merge
+# gate"; GitHub Actions are off on jphein repos since 2026-12-15) and by a human before pushing. It exists because the multi-tier gate everyone cited was PROSE in ONBOARDING.md —
 # and on 2026-08-01 main was found red on its own `clippy -D warnings` rule with nobody aware, a new
 # feature (`ledger-provision`) was added with no matrix to add it to, and two agents independently
 # hand-built baselines to compute a clippy delta. A gate that lives in prose has already stopped
@@ -129,8 +129,8 @@ FAILED=()
 run_fw=1; run_host=1; run_excl=1; run_hand=0
 # `hand` (smol#548) compiles every [hand_build] row, which needs the espup Xtensa toolchain. It is
 # NOT part of `all`: a dev box without espup would go red on a missing toolchain, not on a defect.
-# `all` says so loudly at the end instead, so absence is never read as a pass; CI runs it as its own
-# job (`hand builds`, fw-gate.yml).
+# `all` says so loudly at the end instead, so absence is never read as a pass; the merge gate runs
+# `gate.sh hand` after `all` on serialhub, which has the pinned espup toolchain.
 case "$WHAT" in
   host) run_fw=0; run_excl=0 ;;
   fw)   run_host=0; run_excl=0 ;;
@@ -1261,8 +1261,8 @@ if [ "$run_host" = 1 ]; then
   #
   # SO IT IS OPT-IN, and the reason is about human behaviour rather than correctness. `gate.sh` is
   # the thing a developer runs verbatim before pushing; a seven-minute gate is one people start
-  # skipping, and A SKIPPED GATE IS WORTH LESS THAN NO GATE, because everyone believes it ran. CI
-  # sets SMOL_GATE_SLOW=1, where the time is already being spent on the fw build, so the assertions
+  # skipping, and A SKIPPED GATE IS WORTH LESS THAN NO GATE, because everyone believes it ran. The
+  # merge gate sets SMOL_GATE_SLOW=1, where the time is already being spent on the fw build, so the assertions
   # run on every PR without taxing every local push.
   if [ "${SMOL_GATE_SLOW:-0}" = "1" ]; then
     step "OTA-verify regression suite (#533 — 204 assertions, ~403 s, SMOL_GATE_SLOW)"
@@ -1275,7 +1275,7 @@ if [ "$run_host" = 1 ]; then
     # SAY that it was skipped. A silently-absent check reads identically to a passing one, which is
     # the failure this file exists to refuse — the same argument as the #400 note above.
     printf '\n\033[1m── OTA-verify regression suite (#533)\033[0m\n'
-    printf '   \033[33mSKIP\033[0m  204 assertions not run — set SMOL_GATE_SLOW=1 (~403 s). CI runs them.\n'
+    printf '   \033[33mSKIP\033[0m  204 assertions not run — set SMOL_GATE_SLOW=1 (~403 s). The merge gate runs them.\n'
   fi
 
   # #390: the offline half of the symbol-size guard. The fw arm runs the checker against a real
@@ -1386,7 +1386,7 @@ if [ "$run_hand" = 1 ]; then
   fi
 elif [ "$WHAT" = all ]; then
   step "hand builds"
-  printf '   \033[33mSKIP\033[0m hand builds need espup: run tools/gate.sh hand (CI job: hand builds)\n'
+  printf '   \033[33mSKIP\033[0m hand builds need espup: run tools/gate.sh hand (the merge gate runs it on serialhub)\n'
 fi
 
 step "summary"

@@ -154,7 +154,7 @@ opt_level  = "2"
 # channel (Xtensa Rust 1.95.0.0, pinned byte-identical on katana and familiar) plus
 # `. ~/export-esp.sh` and a per-invocation `CARGO_UNSTABLE_BUILD_STD=core,alloc`. GitHub runners
 # have none of it, and a permanently-red arm teaches everyone to ignore the gate (#343).
-blocked_on = "ONLY the CI-runner toolchain remains (espup `esp` channel + export-esp.sh are not on GitHub runners): the manifest/target pins (#347 Part 2), the linkall+opt_level workaround (#408/#409), the display arm, AND the measured ChipBudget row (budget.rs ESP32S3_CYD, 2026-08-25) are all DONE — the chip builds, boots, meshes and draws on real hardware; only CI cannot compile it yet"
+blocked_on = "ONLY the every-box toolchain remains: GitHub Actions are off (2026-12-15), and `gate.sh all` runs on dev boxes without espup, so the S3 builds where the pinned fork is (gate.sh hand: the merge gate on serialhub, and familiar/katana by hand), not in the fw matrix; the manifest/target pins (#347 Part 2), the linkall+opt_level workaround (#408/#409), the display arm, AND the measured ChipBudget row (budget.rs ESP32S3_CYD, 2026-08-25) are all DONE — the chip builds, boots, meshes and draws on real hardware; only CI cannot compile it yet"
 # When the toolchain question is answered, flipping `builds` to true is a ONE-WORD data change and
 # the matrix, the CI jobs and the tier coverage all follow. That is the entire point of this file.
 # `ships` stays false after that: OpenWrt's DEFAULT := n. Buildable is not shipped.
@@ -349,16 +349,16 @@ features = "tapstone-station,espnow"
 # bench.py PASS, 100/100 frames, p95 <= 17.2 ms). Same USB-Serial-JTAG peripheral, and the
 # gateway code names no chip: only the invocation differs. tools/test_build_matrix.sh pins what
 # this row derives to that bench's hand recipe, so a drift here is a red line, not a bench surprise.
-# Off the one-axis matrix, but COMPILED: fw-gate's `hand builds` job runs tools/build_hand.sh, which
-# builds every row here (smol#548).
+# Off the one-axis matrix, but COMPILED: `tools/gate.sh hand` (the merge gate, on serialhub) runs
+# tools/build_hand.sh, which builds every row here (smol#548).
 chip = "esp32s3"
 tier = "tapstone-gw"
 
 [hand_build.s3-tapstone-station]
 # tapstone#132 (c): the shrine station on the ES3C28P, one image for the arena's board (seat A
 # plus the USB bridge, TAPSTONE_STATION_NODE) and a remote one (seat B). Verified on katana's
-# table (tapstone docs/runbooks/radio-match.md, "Real shrines"). Compiled by fw-gate's
-# `hand builds` job like the gateway.
+# table (tapstone docs/runbooks/radio-match.md, "Real shrines"). Compiled by `tools/gate.sh
+# hand` like the gateway.
 chip = "esp32s3"
 tier = "tapstone-station"
 
@@ -477,17 +477,17 @@ hal-cpu-reset-unindexed  = "esp-hal API-fact marker (hal-* namespace) selected b
 # tapstone#132 (c): the station's screens, esp32s3 + tapstone-station. Compiled in CI by the
 # `hand builds` job (s3-tapstone-station), but no CI TIER is an S3 build, so no tier ELF can observe
 # it; observed on hardware (ids 61/62, tapstone runbook "Real shrines").
-"src/tapstone_station/screen.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by fw-gate `hand builds` (s3-tapstone-station) and observed on hardware — graduates with board_s3.rs"
+"src/tapstone_station/screen.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by `tools/gate.sh hand` (s3-tapstone-station) and observed on hardware — graduates with board_s3.rs"
 # tapstone 0033: the station's voice (SD read-only, the codec, the I2S ring) and its pure decoder,
 # esp32s3 + tapstone-station like screen.rs, for the same reason: compiled by `hand builds`, no S3
 # tier ELF, observed on hardware (ids 61/62 on 2026-09-30: "pack mounted, 280 clips", clips played).
-"src/shrine_voice.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by fw-gate `hand builds` (s3-tapstone-station) and observed on hardware — graduates with board_s3.rs"
-"src/tapstone_station/voice.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by fw-gate `hand builds` (s3-tapstone-station) and observed on hardware — graduates with board_s3.rs"
-"src/tapstone_station/spi3.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by fw-gate `hand builds` (s3-tapstone-station) and observed on hardware — graduates with board_s3.rs"
+"src/shrine_voice.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by `tools/gate.sh hand` (s3-tapstone-station) and observed on hardware — graduates with board_s3.rs"
+"src/tapstone_station/voice.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by `tools/gate.sh hand` (s3-tapstone-station) and observed on hardware — graduates with board_s3.rs"
+"src/tapstone_station/spi3.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by `tools/gate.sh hand` (s3-tapstone-station) and observed on hardware — graduates with board_s3.rs"
 # Card taps (the RC522 on P3) and their pure grammar: the same S3-only shape. Compiled by `hand builds`;
 # observed on hardware only as far as "no reader on P3" (no RC522 wired yet).
-"src/shrine_taps.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by fw-gate `hand builds` (s3-tapstone-station); on hardware only its no-reader path has run — graduates with board_s3.rs"
-"src/tapstone_station/taps.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by fw-gate `hand builds` (s3-tapstone-station); on hardware only its no-reader path has run — graduates with board_s3.rs"
+"src/shrine_taps.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by `tools/gate.sh hand` (s3-tapstone-station); on hardware only its no-reader path has run — graduates with board_s3.rs"
+"src/tapstone_station/taps.rs" = "esp32s3 tiers cannot build on CI (no espup); compiled by `tools/gate.sh hand` (s3-tapstone-station); on hardware only its no-reader path has run — graduates with board_s3.rs"
 
 "src/secrets.rs" = """\
 consts only (WIFI_NETWORK / MQTT_* / WLED_CAST_*) — 0 fn / 0 impl in both secrets.rs and \

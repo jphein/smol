@@ -230,8 +230,8 @@ healthy, then the next. The tooling enforces the shape; the discipline is yours.
 **No workflow in this repo has a tag trigger** — `git grep 'tags:' -- .github/workflows/` returns
 nothing. `release-targets.yml` is `workflow_dispatch` + a nightly `schedule`.
 
-The argument against adding one is already in the tree, in `fw-gate.yml`'s own trigger comment: `'**'`
-is branches-only **because** *"a release tag should not spend forty minutes re-running a gate that
+The argument against adding one was in `fw-gate.yml`'s own trigger comment (that workflow was retired
+2026-12-20; main is gated by the merge gate on serialhub, CLAUDE.md): `'**'` was branches-only **because** *"a release tag should not spend forty minutes re-running a gate that
 already passed on the commit it points at."*
 
 So the real question is **gate-by-ordering** (main is gated, therefore the tagged commit is gated) vs

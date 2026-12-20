@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build_hand.sh — COMPILE every `[hand_build]` row of tools/build-matrix.toml, from the recipe the
-# manifest derives. The CI job `hand builds` in .github/workflows/fw-gate.yml runs it; so does
-# `tools/gate.sh hand` on a box with the espup toolchain. Part of smol#548.
+# manifest derives. `tools/gate.sh hand` runs it on a box with the espup toolchain; the merge gate
+# does that on serialhub (CLAUDE.md, "The merge gate"). Part of smol#548.
 #
 #   tools/build_hand.sh [--print] [name ...]     # default: every row
 #
@@ -23,14 +23,22 @@
 # Env: CARGO (default cargo), CARGO_TARGET_DIR (default rust/clock/target),
 #      BUILD_MATRIX_MANIFEST (a fixture manifest, for the suite). SMOL_NODE_ID and friends are
 #      passed through untouched; CI sets none, so board.rs's fallback id is used. ESP_LOG defaults
-#      to `info`, as in targets/*/build.sh.
+#      to `info`, as in targets/*/build.sh. RUSTC (default rustc) is read only for the esp pin.
+#
+# ── THE ESP PIN ────────────────────────────────────────────────────────────────────────────────
+# A row on the `esp` toolchain builds only with the Xtensa fork at XTENSA_PIN exactly. fw-gate.yml's
+# hand_builds job asserted this before it was retired (Actions are off on jphein repos, JP 12-15);
+# without it an `esp` channel from another espup run compiles, links and reads green with a
+# different compiler. Bump it here and in the espup recipe in CLAUDE.md together.
 set -uo pipefail
+XTENSA_PIN="1.95.0.0"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CRATE="$ROOT/rust/clock"
 BM=("$ROOT/tools/build_matrix.py")
 [ -n "${BUILD_MATRIX_MANIFEST:-}" ] && BM+=(--manifest "$BUILD_MATRIX_MANIFEST")
 CARGO="${CARGO:-cargo}"
+RUSTC="${RUSTC:-rustc}"
 
 print=0
 [ "${1:-}" = "--print" ] && { print=1; shift; }
@@ -73,6 +81,12 @@ for name in "${names[@]}"; do
   cd "$CRATE" || exit 1
   if [ ${#tc[@]} -gt 0 ] && ! "$CARGO" "${tc[@]}" --version >/dev/null 2>&1; then
     echo "build_hand: $name: toolchain ${tc[*]} is not installed (espup; . ~/export-esp.sh)" >&2; exit 1
+  fi
+  if [ "$toolchain" = esp ]; then
+    got="$("$RUSTC" +esp -vV 2>/dev/null | sed -n 's/.*(\(1\.[0-9.]*\))$/\1/p' | tail -1)"
+    if [ "$got" != "$XTENSA_PIN" ]; then
+      echo "build_hand: $name: esp rustc reports '${got:-unreadable}', pinned is $XTENSA_PIN (espup install --toolchain-version $XTENSA_PIN)" >&2; exit 1
+    fi
   fi
   stamp="$(mktemp "${TMPDIR:-/var/tmp}/build_hand.XXXXXX")"
   echo "── build_hand: $name — ${envs[*]} cargo ${tc[*]} ${args[*]}"

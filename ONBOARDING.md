@@ -136,8 +136,8 @@ Full toolchain + gotchas: **[`docs/BUILDING.md`](docs/BUILDING.md)**. TL;DR for 
    `DEFAULT_APP`, `DEFAULT_PAGE`) and `cp src/secrets.rs.example src/secrets.rs` (WiFi/MQTT creds —
    **placeholders in the example; never commit real values**). Per-board flashes edit only these
    ignored files, so every board stamps the same clean commit hash.
-2. **Build tiers and the gate: `tools/gate.sh`.** Run it before you push; CI (`.github/workflows/
-   fw-gate.yml`) runs the *same script*, so there is nothing here to fall out of step with it.
+2. **Build tiers and the gate: `tools/gate.sh`.** Run it before you push; the merge gate on serialhub (CLAUDE.md,
+   "The merge gate") runs the *same script*, so there is nothing here to fall out of step with it.
    `tools/gate.sh` (or `host` / `fw` for one half) covers: `cargo check` and `clippy -D warnings`
    across **every tier**, the host `experiments/*_verify` suites, the crate's own `tests/*.rs`
    suites, and the #300 **stack floor** (printed on every PR).

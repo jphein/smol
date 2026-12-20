@@ -632,7 +632,7 @@ def main() -> int:
     ships = [c for c, s in doc["chips"].items() if s["ships"]]
     print(f"  build matrix: {len(jobs)} jobs · chips builds={','.join(builds) or '-'} "
           f"ships={','.join(ships) or '-'} · {len(doc['tiers'])} tiers · "
-          f"{len(doc['hand_build'])} hand build(s), off-matrix (fw-gate `hand builds`)")
+          f"{len(doc['hand_build'])} hand build(s), off-matrix (`tools/gate.sh hand`)")
     if fails:
         for f in fails:
             print(f"  FAIL {f}", file=sys.stderr)
