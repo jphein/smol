@@ -225,6 +225,17 @@ else
   printf '%s\n' "$out" | sed 's/^/        /'; bad "licenses"
 fi
 
+# #514: main.rs's `block_on(run(()))` on the non-wifi tier is safe ONLY because `embassy-time` is
+# `wifi`-gated (no timer queue compiled, so no `Timer` can panic at waker.rs:35 under block_on's
+# foreign waker). That safety lives in Cargo.toml's feature lists, in another file from the code it
+# protects, so it is pinned here. Unconditional and cheap: text only, no cargo.
+step "embassy-time stays wifi-gated (#514)"
+if out=$("$ROOT/tools/check_timer_gate.py" 2>&1); then
+  printf '%s\n' "$out" | tail -1; ok "embassy-time wifi-gated"
+else
+  printf '%s\n' "$out" | sed 's/^/        /'; bad "embassy-time wifi-gated"
+fi
+
 # #460 the committed Cargo.lock is actually consulted. Unconditional and early for the same reason as
 # the arm above: if dependency RESOLUTION drifted, every later measurement — the tier checks, the
 # stack floor, #390's symbol-size baseline — is about a graph nobody recorded.
@@ -1121,6 +1132,14 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | tail -2; ok "test_check_exclusions"
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_exclusions"
+  fi
+
+  # #514: the timer-gate pin must be seen to refuse, one rule at a time. Text only.
+  step "timer-gate checker regression suite (#514)"
+  if out=$("$ROOT/tools/test_check_timer_gate.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_check_timer_gate"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_timer_gate"
   fi
 
   # #278: same discipline for the ELECT send-path checker, and for the same reason as #351 —
