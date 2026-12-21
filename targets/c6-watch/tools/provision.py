@@ -14,7 +14,7 @@ where the MAC fold says 121) is exactly what this override exists for; see
 crates/sigil-id FLEET_NODES.
 
 SECRETS: the PSK is never taken on argv (ps leaks argv). Use --pass-env NAME
-or --pass-file PATH; e.g.  WATCH_PSK="$(bw get password jplovescl)" \\
+or --pass-file PATH; e.g.  WATCH_PSK="$(bw get password ITEM_NAME)" \\
     tools/provision.py --port /dev/ttyACMx --node-id 176 \\
         --ssid jplovescl --pass-env WATCH_PSK --write
 
