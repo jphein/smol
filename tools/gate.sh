@@ -978,6 +978,15 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_stack_floor"
   fi
 
+  # Flow 7c094198: ha_deploy.sh's HA token never reaches curl's argv or environment (argv is world-readable).
+  # A fake curl records argv/env/stdin, then real curl hits a loopback listener. Pure text, no cargo, offline.
+  step "ha_deploy token-not-in-argv suite (Flow 7c094198)"
+  if out=$("$ROOT/tools/test_ha_deploy_token_argv.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -2; ok "test_ha_deploy_token_argv"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_ha_deploy_token_argv"
+  fi
+
   # #280: prove the stale-config guard's arms can fail. This one is here because the guard SHIPPED
   # with only a by-hand demonstration, and the reviewer named the hole precisely: familiar's
   # `.cargo/config.toml` is currently NOT stale, so a green run there proves nothing about catching

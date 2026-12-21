@@ -99,9 +99,15 @@ ha_token() {
 }
 
 ha_api() { # $1 method, $2 path, $3 body(optional) -> prints body, returns curl's status
+  # The token goes to curl as a config line on stdin, never in curl's argv (a process's argv is world-readable
+  # through /proc/<pid>/cmdline and ps); printf is a bash builtin, so no exec gets it as an argument either.
+  # That config line is safe only for a JWT (base64url and dots: no quote, backslash or newline), so anything
+  # else is refused. Flow 7c094198; tools/test_ha_deploy_token_argv.sh.
   local tok; tok="$(ha_token)"
   [ -n "$tok" ] || die "no HA token (set HA_TOKEN, ~/.cache/ha-token-tmp, or bw item ha-llat)"
-  curl -sS -X "$1" -H "Authorization: Bearer $tok" -H "Content-Type: application/json" \
+  case "$tok" in *[!A-Za-z0-9._-]*) echo "HA token is not JWT-shaped (base64url and dots); refusing" >&2; return 2 ;; esac
+  printf 'header = "Authorization: Bearer %s"\n' "$tok" |
+    curl -sS -K - -X "$1" -H "Content-Type: application/json" \
        ${3:+-d "$3"} "$HA_URL$2"
 }
 
