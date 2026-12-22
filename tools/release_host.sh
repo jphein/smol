@@ -87,8 +87,10 @@ done
 [ -r "$ESP_EXPORT" ] || refuse "no esp export file at $ESP_EXPORT (espup install --export-file)"
 # Sourced in a fresh 'bash -e', so a failing line anywhere in the export file stops it (errexit is not
 # suspended there, as it would be in a sourcing on the left of ||).
-esp="$(bash -e -c 'set +u; . "$1" >/dev/null 2>&1; set -u; rustc +esp --version --verbose 2>/dev/null' _ "$ESP_EXPORT" \
-  | sed -n 's/^release: //p')" || refuse "sourcing $ESP_EXPORT or running rustc +esp failed"
+# The fork's version is the parenthesised last field of the first line ('rustc 1.95.0-nightly (95e5bda86
+# 2026-04-15) (1.95.0.0)'; its release: line says 1.95.0-nightly), read exactly as tools/build_hand.sh reads it.
+esp="$(bash -e -c 'set +u; . "$1" >/dev/null 2>&1; set -u; rustc +esp -vV 2>/dev/null' _ "$ESP_EXPORT" \
+  | sed -n 's/.*(\(1\.[0-9.]*\))$/\1/p' | tail -1)" || refuse "sourcing $ESP_EXPORT or running rustc +esp failed"
 [ "$esp" = "$XTENSA_PIN" ] || refuse "rustc +esp reports '${esp:-unreadable}', pinned is $XTENSA_PIN"
 say "ref ${head:0:12}, espflash $ef, esp $esp, riscv targets present"
 

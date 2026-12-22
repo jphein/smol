@@ -27,7 +27,8 @@ EOF
 cat > "$W/bin/rustc" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = +esp ] || exit 9
-echo "rustc 1.95.0-nightly"; echo "release: ${FAKE_ESP:-1.95.0.0}"
+# the real shape (serialhub, 12-22): the fork version is the parenthesised last field; release: says nightly
+echo "rustc 1.95.0-nightly (95e5bda86 2026-04-15) (${FAKE_ESP:-1.95.0.0})"; echo "release: 1.95.0-nightly"
 EOF
 chmod +x "$W/bin/"*
 echo 'export LIBCLANG_PATH=/nowhere' > "$W/export-esp.sh"
