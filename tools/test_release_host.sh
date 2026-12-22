@@ -119,14 +119,18 @@ echo "8. publish_nightly fails: exit 1"
 rc=$(run env FAKE_PUB_RC=1 bash tools/release_host.sh)
 if [ "$rc" = 1 ] && has publish && grep -q 'FAIL publish' "$W/out"; then ok "rc 1"; else bad "rc $rc"; fi
 
-echo "10. one run per clone: a held lock refuses; a unit's held lock is checked, not assumed"
-lockf="$R/.git/smol-publish.lock"
+echo "10. one run per clone: a held lock refuses; a handed-down descriptor is checked, not trusted"
+lockf="$R/.git/smol-publish.lock"; : >> "$lockf"
 rc=$( : > "$W/log"; ( exec 9>>"$lockf"; flock 9; cd "$R" && bash tools/release_host.sh ) > "$W/out" 2>&1; echo $? )
 if [ "$rc" = 2 ] && ! has build && grep -q 'another publish run holds' "$W/out"; then ok "a second run refuses"; else bad "rc $rc"; fi
-rc=$(run env SMOL_PUBLISH_LOCK_HELD=1 bash tools/release_host.sh)
-if [ "$rc" = 2 ] && ! has build; then ok "SMOL_PUBLISH_LOCK_HELD=1 with no holder refuses"; else bad "rc $rc"; fi
-rc=$(run flock -n "$lockf" env SMOL_PUBLISH_LOCK_HELD=1 bash tools/release_host.sh)
-if [ "$rc" = 0 ] && has publish; then ok "under the unit's flock it runs"; else bad "rc $rc"; fi
+rc=$( : > "$W/log"; ( exec 9>>"$lockf"; flock 9; cd "$R" && exec 7>>"$lockf" && SMOL_PUBLISH_LOCK_FD=7 bash tools/release_host.sh ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 2 ] && ! has build; then ok "the lock file's descriptor while another run holds it: refused"; else bad "rc $rc"; fi
+rc=$( : > "$W/log"; ( cd "$R" && exec 7>>"$W/elsewhere" && flock 7 && SMOL_PUBLISH_LOCK_FD=7 bash tools/release_host.sh ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 2 ] && ! has build && grep -q 'is not' "$W/out"; then ok "a locked descriptor on another file: refused"; else bad "rc $rc"; fi
+rc=$(run env SMOL_PUBLISH_LOCK_FD=x bash tools/release_host.sh)
+if [ "$rc" = 2 ] && ! has build; then ok "a malformed descriptor: refused"; else bad "rc $rc"; fi
+rc=$( : > "$W/log"; ( cd "$R" && exec 8>>"$lockf" && flock 8 && SMOL_PUBLISH_LOCK_FD=8 bash tools/release_host.sh ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 0 ] && has publish; then ok "the holder's descriptor handed down: it runs"; else bad "rc $rc"; fi
 
 echo "11. a git status that fails, or one told to hide untracked files, is not a clean tree"
 cp "$R/.git/index" "$W/index.bak"; echo garbage > "$R/.git/index"
@@ -143,6 +147,14 @@ echo 'return 1' > "$W/bad-export.sh"
 rc=$(run env ESP_EXPORT="$W/bad-export.sh" bash tools/release_host.sh)
 if [ "$rc" = 2 ] && ! has build; then ok "rc 2, nothing built"; else bad "rc $rc"; fi
 
+echo "12b. a failing line in the middle of the export file (on its second sourcing, the S3 build): no publish"
+printf '[ -e "%s/sourced" ] && false\ntouch "%s/sourced"\nexport X=1\n' "$W" "$W" > "$W/mid-export.sh"; rm -f "$W/sourced"
+rc=$(run env ESP_EXPORT="$W/mid-export.sh" bash tools/release_host.sh)
+if [ "$rc" = 1 ] && ! has 'build s3-cyd' && ! has publish; then ok "rc 1, the S3 build never ran"; else bad "rc $rc"; fi
+printf 'false\nexport X=1\n' > "$W/mid-export.sh"
+rc=$(run env ESP_EXPORT="$W/mid-export.sh" bash tools/release_host.sh)
+if [ "$rc" = 2 ] && ! has build; then ok "a failing line before the probe: refused, nothing built"; else bad "rc $rc"; fi
+
 echo "13. re-checked right before the publish"
 ( cd "$W/other" && git pull -q --ff-only origin main )
 before="$(git -C "$W/origin.git" rev-parse main)"
@@ -156,7 +168,26 @@ rc=$(run env FAKE_ON_S3="echo changed >> $R/tools/build_hand.sh" bash tools/rele
 if [ "$rc" = 2 ] && ! has publish && grep -q 'changed during the build' "$W/out"; then ok "a tracked change during the build: refused"; else bad "rc $rc"; fi
 ( cd "$R" && git checkout -q -- tools/build_hand.sh )
 
-echo "14. usage"
+echo "15. the unit's own command (tools/host/smol-nightly.service ExecStart, heavy-run faked)"
+printf '#!/usr/bin/env bash\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' > "$W/bin/heavy-run"; chmod +x "$W/bin/heavy-run"
+cmd="$(sed -n 's/^ExecStart=//p' "$ROOT/tools/host/smol-nightly.service")"
+cmd="${cmd//\$\$/\$}"; cmd="${cmd//%h\/Projects\/dreamteam\/scripts\/heavy-run.sh/$W/bin/heavy-run}"
+unit() { : > "$W/log"; ( cd "$R" && eval "$cmd" ) > "$W/out" 2>&1; echo $?; }
+( cd "$W/other" && git pull -q --ff-only origin main && echo u >> g && git commit -qam unit && git push -q origin HEAD:main )
+rc=$(unit)
+if [ "$rc" = 0 ] && has publish && [ "$(git -C "$R" rev-parse HEAD)" = "$(git -C "$W/origin.git" rev-parse main)" ]; then ok "fetch, checkout, build, publish under the handed-down lock"; else bad "rc $rc"; fi
+rc=$( : > "$W/log"; ( exec 9>>"$R/.git/smol-publish.lock"; flock 9; cd "$R" && eval "$cmd" ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 75 ] && ! has build; then ok "the lock held: 75, no checkout"; else bad "rc $rc"; fi
+echo keep > "$R/tmp-ignored"; echo '/tmp-ignored' >> "$R/.git/info/exclude"
+( cd "$W/other" && echo tracked > tmp-ignored && git add tmp-ignored && git commit -qm collide && git push -q origin HEAD:main )
+rc=$(unit)
+if [ "$rc" != 0 ] && ! has build && [ "$(cat "$R/tmp-ignored")" = keep ]; then ok "an ignored file main now tracks is not overwritten (rc $rc)"; else bad "rc $rc, file $(cat "$R/tmp-ignored")"; fi
+rm -f "$R/tmp-ignored"
+echo dirty >> "$R/tools/build_hand.sh"; rc=$(unit)
+if [ "$rc" = 1 ] && ! has build && grep -q 'not clean' "$W/out"; then ok "a dirty clone: no checkout"; else bad "rc $rc"; fi
+( cd "$R" && git checkout -q -- tools/build_hand.sh )
+
+echo "16. usage"
 rc=$(rh --publish-anyway)
 if [ "$rc" = 2 ] && ! has build; then ok "unknown argument refused"; else bad "rc $rc"; fi
 

@@ -10,7 +10,10 @@
 #   ~/Projects/dreamteam/scripts/heavy-run.sh --who <lane> -- bash tools/release_host.sh
 #
 # MAIN ONLY (#571). It publishes the PUBLIC nightly, so it refuses unless HEAD is exactly the main that
-# RELEASE_REMOTE (origin) has now (fetched here, never a stale local ref) and the working tree is clean,
+# RELEASE_REMOTE (origin) has when the run starts (fetched here, never a stale local ref), and again right
+# before the publish unless the built commit is still on origin's main. Main moving on during a build does
+# not stop the publish of the commit it started from, as with the workflow (which published the commit it
+# checked out); main rewritten away from it does. The working tree must be clean,
 # untracked files included: release_targets.sh reads the targets/ manifests and runs the tools/ scripts from
 # this tree, not from the archive. --stage-only DIR builds and stages into DIR (new or empty) and never
 # publishes, from any ref: that is how a build change is tried.
@@ -44,13 +47,16 @@ case "$#:${1:-}" in
 esac
 
 # ── one run per clone ──────────────────────────────────────────────────────────────────────────────
-# The host units take this lock BEFORE their fetch and checkout and hold it through the run
-# (tools/host/*.service: flock(1) around the whole command), so no checkout can move this tree under a
-# run; they say so with SMOL_PUBLISH_LOCK_HELD=1, and the lock must then be held. A run by hand takes it
-# here; a second run refuses.
+# The host units take this lock BEFORE their fetch and checkout and hand the locked descriptor down
+# (SMOL_PUBLISH_LOCK_FD; tools/host/*.service), so no checkout can move this tree under a run. A handed-down
+# descriptor must be this lock file, and flock on that same open file succeeds only for its holder: another
+# holder makes it fail. A run by hand takes the lock here; a second run refuses.
 lock="$(git rev-parse --absolute-git-dir)/smol-publish.lock" || refuse "cannot find the git dir"
-if [ "${SMOL_PUBLISH_LOCK_HELD:-}" = 1 ]; then
-  if flock -n "$lock" true 2>/dev/null; then refuse "SMOL_PUBLISH_LOCK_HELD=1 but nothing holds $lock"; fi
+if [ -n "${SMOL_PUBLISH_LOCK_FD:-}" ]; then
+  [[ $SMOL_PUBLISH_LOCK_FD =~ ^[3-8]$ ]] || refuse "SMOL_PUBLISH_LOCK_FD must be a descriptor from 3 to 8"
+  [ -e "$lock" ] && [ "$(stat -L -c %d:%i "/proc/self/fd/$SMOL_PUBLISH_LOCK_FD" 2>/dev/null)" = "$(stat -c %d:%i "$lock")" ] \
+    || refuse "descriptor $SMOL_PUBLISH_LOCK_FD is not $lock"
+  flock -n "$SMOL_PUBLISH_LOCK_FD" || refuse "another publish run holds $lock"
 else
   exec 8>>"$lock"
   flock -n 8 || refuse "another publish run holds $lock"
@@ -79,8 +85,10 @@ for t in riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf; do
   grep -qx "$t" <<<"$installed" || refuse "rustup target $t is not installed"
 done
 [ -r "$ESP_EXPORT" ] || refuse "no esp export file at $ESP_EXPORT (espup install --export-file)"
-esp="$(set +u; . "$ESP_EXPORT" >/dev/null 2>&1 || exit 3; rustc +esp --version --verbose 2>/dev/null | sed -n 's/^release: //p')" \
-  || refuse "sourcing $ESP_EXPORT or running rustc +esp failed"
+# Sourced in a fresh 'bash -e', so a failing line anywhere in the export file stops it (errexit is not
+# suspended there, as it would be in a sourcing on the left of ||).
+esp="$(bash -e -c 'set +u; . "$1" >/dev/null 2>&1; set -u; rustc +esp --version --verbose 2>/dev/null' _ "$ESP_EXPORT" \
+  | sed -n 's/^release: //p')" || refuse "sourcing $ESP_EXPORT or running rustc +esp failed"
 [ "$esp" = "$XTENSA_PIN" ] || refuse "rustc +esp reports '${esp:-unreadable}', pinned is $XTENSA_PIN"
 say "ref ${head:0:12}, espflash $ef, esp $esp, riscv targets present"
 
@@ -112,7 +120,7 @@ git archive "$head" targets/c6-watch | tar -x -C "$work/gui"
 CI_PROVISION_GUI_SELFTEST=1 bash tools/ci_provision_gui.sh "$work/gui/targets/c6-watch" riscv32imac-unknown-none-elf \
   || { echo "release_host: FAIL riscv-gui-artifacts (the credential assertion selftest)" >&2; exit 1; }
 build riscv-gui-artifacts env -u TMPDIR bash tools/release_targets.sh "$S/riscv-gui-artifacts" c6-watch c5-cyd
-build s3-artifact bash -c 'set +u; . "$1" >/dev/null || { echo "release_host: sourcing $1 failed" >&2; exit 1; }; set -u; shift; exec env -u TMPDIR bash "$@"' _ "$ESP_EXPORT" \
+build s3-artifact bash -e -c 'set +u; . "$1" >/dev/null; set -u; shift; exec env -u TMPDIR bash "$@"' _ "$ESP_EXPORT" \
   tools/release_targets.sh "$S/s3-artifact" s3-cyd
 
 if [ -n "$stage_only" ]; then say "staged in $S (--stage-only: nothing published)"; exit 0; fi

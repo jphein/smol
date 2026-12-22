@@ -85,14 +85,14 @@ rc=$(pp)
 if [ "$rc" = 2 ] && [ "$(ghp)" = "$third" ]; then ok "tracked .nojekyll refused"; else bad "rc $rc"; fi
 ( cd "$R" && git rm -q site/.nojekyll && git commit -qm clean && git push -q origin HEAD:main )
 
-echo "10. one run per clone"
-lockf="$R/.git/smol-publish.lock"
+echo "10. one run per clone; a handed-down descriptor is checked, not trusted"
+lockf="$R/.git/smol-publish.lock"; : >> "$lockf"
 rc=$( ( exec 9>>"$lockf"; flock 9; cd "$R" && bash tools/publish_pages.sh ) > "$W/out" 2>&1; echo $? )
 if [ "$rc" = 2 ] && [ "$(ghp)" = "$third" ] && grep -q 'another publish run holds' "$W/out"; then ok "held lock refused"; else bad "rc $rc"; fi
-rc=$( ( cd "$R" && SMOL_PUBLISH_LOCK_HELD=1 bash tools/publish_pages.sh ) > "$W/out" 2>&1; echo $? )
-if [ "$rc" = 2 ] && [ "$(ghp)" = "$third" ]; then ok "SMOL_PUBLISH_LOCK_HELD=1 with no holder refused"; else bad "rc $rc"; fi
-rc=$( ( cd "$R" && flock -n "$lockf" env SMOL_PUBLISH_LOCK_HELD=1 bash tools/publish_pages.sh ) > "$W/out" 2>&1; echo $? )
-if [ "$rc" = 0 ] && [ "$(ghp)" != "$third" ]; then ok "under the unit's flock it publishes"; else bad "rc $rc"; fi
+rc=$( ( exec 9>>"$lockf"; flock 9; cd "$R" && exec 7>>"$lockf" && SMOL_PUBLISH_LOCK_FD=7 bash tools/publish_pages.sh ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 2 ] && [ "$(ghp)" = "$third" ]; then ok "the lock file's descriptor while another run holds it: refused"; else bad "rc $rc"; fi
+rc=$( ( cd "$R" && exec 8>>"$lockf" && flock 8 && SMOL_PUBLISH_LOCK_FD=8 bash tools/publish_pages.sh ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 0 ] && [ "$(ghp)" != "$third" ]; then ok "the holder's descriptor handed down: it publishes"; else bad "rc $rc"; fi
 fourth="$(ghp)"
 
 echo "11. a rejected push: exit 1 and the remote read back"
@@ -102,7 +102,38 @@ rc=$(pp)
 if [ "$rc" = 1 ] && [ "$(ghp)" = "$fourth" ] && grep -q "reads '$fourth'" "$W/out"; then ok "rc 1, gh-pages read back as it was"; else bad "rc $rc"; fi
 rm -f "$O/hooks/pre-receive"
 
-echo "12. usage"
+echo "13. published as a checkout writes it: export-ignore and export-subst do not apply"
+( cd "$R" && printf 'site/hidden.html export-ignore\nsite/subst.html export-subst\n' > .gitattributes && echo '<p>hidden</p>' > site/hidden.html \
+  && echo 'commit $Format:%H$' > site/subst.html && git add .gitattributes site/hidden.html site/subst.html && git commit -qm attrs && git push -q origin HEAD:main )
+rc=$(pp)
+if [ "$rc" = 0 ] && git -C "$O" show gh-pages:hidden.html | grep -q hidden && git -C "$O" show gh-pages:subst.html | grep -qF 'commit $Format:%H$'; then
+  ok "hidden.html present, subst.html verbatim"; else bad "rc $rc files $(files)"; fi
+
+echo "14. the repository slug is a publish input"
+now="$(ghp)"
+rc=$( ( cd "$R" && GH_REPO_SLUG=other/smol bash tools/publish_pages.sh --if-changed ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 0 ] && [ "$(ghp)" != "$now" ] && git -C "$O" show gh-pages:version.json | grep -q 'github.com/other/smol'; then ok "a new slug republishes"; else bad "rc $rc"; fi
+
+echo "15. main rewritten away from the commit during the run: no push"
+mkdir -p "$W/shim"; real_py="$(command -v python3)"
+printf '#!/usr/bin/env bash\ncase "$*" in *stamp_site_version.py*) [ -n "${FAKE_ON_STAMP:-}" ] && bash -c "$FAKE_ON_STAMP" ;; esac\nexec %s "$@"\n' "$real_py" > "$W/shim/python3"; chmod +x "$W/shim/python3"
+( cd "$R" && echo '<p>five</p>' >> site/index.html && git commit -qam five && git push -q origin HEAD:main )
+git clone -q "$O" "$W/o2" 2>/dev/null; git -C "$W/o2" config user.name t; git -C "$W/o2" config user.email t@t
+now="$(ghp)"
+rc=$( ( cd "$R" && PATH="$W/shim:$PATH" FAKE_ON_STAMP="cd $W/o2 && git checkout -q --orphan rw && git commit -qm rw && git push -q -f origin HEAD:main" bash tools/publish_pages.sh ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 2 ] && [ "$(ghp)" = "$now" ] && grep -q 'no longer on' "$W/out"; then ok "refused before the push"; else bad "rc $rc"; fi
+( cd "$R" && git push -q -f origin HEAD:main )
+
+echo "16. the unit's own command (tools/host/smol-pages.service ExecStart)"
+cmd="$(sed -n 's/^ExecStart=//p' "$ROOT/tools/host/smol-pages.service")"; cmd="${cmd//\$\$/\$}"
+( cd "$W/o2" && git fetch -q origin && git checkout -q -B main origin/main && echo '<p>six</p>' >> site/index.html && git commit -qam six && git push -q origin HEAD:main )
+now="$(ghp)"
+rc=$( ( cd "$R" && eval "$cmd" ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 0 ] && [ "$(ghp)" != "$now" ] && git -C "$O" show gh-pages:index.html | grep -q six; then ok "fetch, checkout, publish under the handed-down lock"; else bad "rc $rc"; fi
+rc=$( ( exec 9>>"$lockf"; flock 9; cd "$R" && eval "$cmd" ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 75 ]; then ok "the lock held: 75"; else bad "rc $rc"; fi
+
+echo "17. usage"
 now="$(ghp)"; rc=$(pp --force)
 if [ "$rc" = 2 ] && [ "$(ghp)" = "$now" ]; then ok "unknown argument refused"; else bad "rc $rc"; fi
 

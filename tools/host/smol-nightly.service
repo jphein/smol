@@ -8,7 +8,8 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=%h/srv/wt/smol-nightly
 Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
-# One lock around fetch, checkout and run (release_host.sh checks it is held): no other run, by hand or by
-# unit, can move this tree while a build reads it. Held while heavy-run queues, too.
-ExecStart=/usr/bin/flock -n -E 75 %h/srv/wt/smol-nightly/.git/smol-publish.lock /bin/bash -c 'git fetch -q origin refs/heads/main && git checkout -q --detach FETCH_HEAD && exec %h/Projects/dreamteam/scripts/heavy-run.sh --who smol-nightly -- env SMOL_PUBLISH_LOCK_HELD=1 /bin/bash tools/release_host.sh'
+# One lock around fetch, checkout and run, handed down as fd 8 (the script checks it holds it; heavy-run passes
+# every descriptor but 9 to its job). The checkout runs only on a clean clone and never overwrites an ignored
+# file (--no-overwrite-ignore). $$ is systemd's escape for the shell's $.
+ExecStart=/bin/bash -c 'exec 8>>.git/smol-publish.lock && flock -n 8 || exit 75; test -z "$$(git status --porcelain --untracked-files=all)" || { echo "the clone is not clean: no checkout" >&2; exit 1; }; git fetch -q origin refs/heads/main && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD && exec %h/Projects/dreamteam/scripts/heavy-run.sh --who smol-nightly -- env SMOL_PUBLISH_LOCK_FD=8 /bin/bash tools/release_host.sh'
 TimeoutStartSec=3h

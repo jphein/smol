@@ -4,16 +4,17 @@
 #
 # WHAT IS PUBLISHED. Exactly what pages.yml uploaded: the site/ directory of the commit, plus site/version.json
 # stamped from that commit by tools/stamp_site_version.py (gitignored; it exists only inside a publish), plus an
-# empty .nojekyll. The export comes from 'git archive', never the working tree, so an untracked or ignored file
+# empty .nojekyll. The export is the commit's files as a checkout writes them (read-tree + checkout-index into a
+# private index), never the working tree, so an untracked or ignored file
 # (site/server.py's local saves, a stray build) can never ride along. .nojekyll matters twice: without it Pages
 # runs Jekyll, which drops _-prefixed paths, and since the legacy worker's sunset a branch site needs GitHub
 # Actions for the Jekyll build; with it the files deploy as they are.
 #
-# MAIN ONLY. It refuses unless HEAD is exactly the main that PAGES_REMOTE (origin) has now (fetched here) and no
-# tracked file differs from HEAD. The commit is built with git plumbing and a private index, so the checkout
+# MAIN ONLY. It refuses unless HEAD is exactly the main that PAGES_REMOTE (origin) has when it starts (fetched
+# here) and no tracked file differs from HEAD, and again before the push unless that commit is still on main. The commit is built with git plumbing and a private index, so the checkout
 # never changes; its parent is the remote's gh-pages as it is now (a root commit when there is none), and its
 # message names the source commit, the site/ tree and a publish key over every input of the published files
-# (site/, the stamp script, names.rs, this script), which is what --if-changed compares. One run per clone
+# (site/, the stamp script, names.rs, this script, the repository slug), which is what --if-changed compares. One run per clone
 # (a lock in the git dir); after the push the remote is read back.
 #
 # Usage: tools/publish_pages.sh [--if-changed]
@@ -35,13 +36,16 @@ case "$#:${1:-}" in
 esac
 
 # ── one run per clone ──────────────────────────────────────────────────────────────────────────────
-# The host units take this lock BEFORE their fetch and checkout and hold it through the run
-# (tools/host/*.service: flock(1) around the whole command), so no checkout can move this tree under a
-# run; they say so with SMOL_PUBLISH_LOCK_HELD=1, and the lock must then be held. A run by hand takes it
-# here; a second run refuses.
+# The host units take this lock BEFORE their fetch and checkout and hand the locked descriptor down
+# (SMOL_PUBLISH_LOCK_FD; tools/host/*.service), so no checkout can move this tree under a run. A handed-down
+# descriptor must be this lock file, and flock on that same open file succeeds only for its holder: another
+# holder makes it fail. A run by hand takes the lock here; a second run refuses.
 lock="$(git rev-parse --absolute-git-dir)/smol-publish.lock" || refuse "cannot find the git dir"
-if [ "${SMOL_PUBLISH_LOCK_HELD:-}" = 1 ]; then
-  if flock -n "$lock" true 2>/dev/null; then refuse "SMOL_PUBLISH_LOCK_HELD=1 but nothing holds $lock"; fi
+if [ -n "${SMOL_PUBLISH_LOCK_FD:-}" ]; then
+  [[ $SMOL_PUBLISH_LOCK_FD =~ ^[3-8]$ ]] || refuse "SMOL_PUBLISH_LOCK_FD must be a descriptor from 3 to 8"
+  [ -e "$lock" ] && [ "$(stat -L -c %d:%i "/proc/self/fd/$SMOL_PUBLISH_LOCK_FD" 2>/dev/null)" = "$(stat -c %d:%i "$lock")" ] \
+    || refuse "descriptor $SMOL_PUBLISH_LOCK_FD is not $lock"
+  flock -n "$SMOL_PUBLISH_LOCK_FD" || refuse "another publish run holds $lock"
 else
   exec 8>>"$lock"
   flock -n 8 || refuse "another publish run holds $lock"
@@ -61,6 +65,7 @@ for p in site tools/stamp_site_version.py rust/clock/src/net/names.rs tools/publ
   o="$(git rev-parse --verify -q "$head:$p")" || refuse "HEAD has no $p"
   key_in+="$p $o"$'\n'
 done
+key_in+="slug $SLUG"$'\n'
 key="$(printf '%s' "$key_in" | sha256sum | cut -c1-64)"
 
 # The parent is the remote's gh-pages as it is now, never a stale local ref. ls-remote matches the tail of each
@@ -80,8 +85,12 @@ fi
 work="$(mktemp -d "${TMPDIR:-/var/tmp}/publish-pages.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/tree"
-git archive "$head" site tools/stamp_site_version.py rust/clock/src/net/names.rs | tar -x -C "$work/tree" \
-  || refuse "git archive of site/ failed"
+# The committed files as a checkout writes them (the workflow uploaded a checkout's site/), from a private index:
+# git archive would apply export-ignore and export-subst, which a checkout does not.
+( export GIT_INDEX_FILE="$work/src.index"
+  git read-tree "$head" \
+    && git ls-files -z -- site tools/stamp_site_version.py rust/clock/src/net/names.rs \
+       | git checkout-index -z --stdin --prefix="$work/tree/" ) || refuse "exporting site/ from ${head:0:12} failed"
 # A tracked symlink could point the .nojekyll or version.json write at a host file, and a directory symlink
 # would drop out of the index below: none are published.
 if [ -n "$(find "$work/tree/site" -type l -print -quit)" ]; then
@@ -109,6 +118,11 @@ unset GIT_INDEX_FILE
 commit="$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "pages: site/ from ${head:0:12}" -m "source: $head
 site-tree: $site_tree
 publish-key: $key")" || refuse "git commit-tree failed (a committer identity in this clone's git config?)"
+# Right before the write: the published commit is still on origin's main (main moving on is fine, the next run
+# publishes it; main rewritten away from it is not).
+git fetch -q "$REMOTE" refs/heads/main || refuse "cannot re-fetch $REMOTE main before the push"
+now="$(git rev-parse --verify -q FETCH_HEAD)" || refuse "no FETCH_HEAD before the push"
+git merge-base --is-ancestor "$head" "$now" || refuse "${head:0:12} is no longer on $REMOTE main (${now:0:12})"
 # Non-force: a gh-pages that moved since the read above rejects the push. A failed push may still have
 # landed (a lost acknowledgement), so the remote is read back either way.
 pushed=0; git push -q "$REMOTE" "$commit:refs/heads/gh-pages" && pushed=1
