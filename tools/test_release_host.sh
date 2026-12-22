@@ -46,6 +46,7 @@ cat > "$R/tools/release_targets.sh" <<'EOF'
 out="$1"; shift
 echo "build $* tmpdir=${TMPDIR:-unset}" >> "$FAKE_LOG"
 [ "${FAKE_FAIL:-}" = "$1" ] && exit 1
+[ "$1" = s3-cyd ] && [ -n "${FAKE_ON_S3:-}" ] && bash -c "$FAKE_ON_S3"
 [ "${FAKE_EMPTY:-}" = "$1" ] && exit 0
 for t in "$@"; do echo "$t" > "$out/smol-$t-2026-12-22-gabc123.bin"; echo n > "$out/smol-$t-2026-12-22-gabc123.bin.NOTES.md"; done
 EOF
@@ -87,7 +88,7 @@ if [ "$rc" = 2 ] && ! has build; then ok "a non-empty --stage-only dir is refuse
 ( cd "$R" && git checkout -q main )
 
 echo "4. origin's main moved on: the local HEAD is stale, refused"
-( cd "$W" && git clone -q origin.git other 2>/dev/null && cd other && echo y > g && git add g && git commit -qm ahead && git push -q origin HEAD:main )
+( cd "$W" && git clone -q origin.git other 2>/dev/null && cd other && git config user.name t && git config user.email t@t && echo y > g && git add g && git commit -qm ahead && git push -q origin HEAD:main )
 rc=$(rh)
 if [ "$rc" = 2 ] && ! has build; then ok "rc 2 on a stale main"; else bad "rc $rc"; fi
 ( cd "$R" && git pull -q --ff-only origin main )
@@ -118,7 +119,44 @@ echo "8. publish_nightly fails: exit 1"
 rc=$(run env FAKE_PUB_RC=1 bash tools/release_host.sh)
 if [ "$rc" = 1 ] && has publish && grep -q 'FAIL publish' "$W/out"; then ok "rc 1"; else bad "rc $rc"; fi
 
-echo "9. usage"
+echo "10. one run per clone: a held lock refuses; a unit's held lock is checked, not assumed"
+lockf="$R/.git/smol-publish.lock"
+rc=$( : > "$W/log"; ( exec 9>>"$lockf"; flock 9; cd "$R" && bash tools/release_host.sh ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 2 ] && ! has build && grep -q 'another publish run holds' "$W/out"; then ok "a second run refuses"; else bad "rc $rc"; fi
+rc=$(run env SMOL_PUBLISH_LOCK_HELD=1 bash tools/release_host.sh)
+if [ "$rc" = 2 ] && ! has build; then ok "SMOL_PUBLISH_LOCK_HELD=1 with no holder refuses"; else bad "rc $rc"; fi
+rc=$(run flock -n "$lockf" env SMOL_PUBLISH_LOCK_HELD=1 bash tools/release_host.sh)
+if [ "$rc" = 0 ] && has publish; then ok "under the unit's flock it runs"; else bad "rc $rc"; fi
+
+echo "11. a git status that fails, or one told to hide untracked files, is not a clean tree"
+cp "$R/.git/index" "$W/index.bak"; echo garbage > "$R/.git/index"
+rc=$(rh)
+if [ "$rc" = 2 ] && ! has build; then ok "unreadable index refused"; else bad "rc $rc"; fi
+cp "$W/index.bak" "$R/.git/index"
+git -C "$R" config status.showUntrackedFiles no
+mkdir -p "$R/targets/new" && echo 'artifact = true' > "$R/targets/new/target.toml"; rc=$(rh)
+if [ "$rc" = 2 ] && ! has build; then ok "untracked manifest refused with showUntrackedFiles=no"; else bad "rc $rc"; fi
+rm -rf "$R/targets/new"; git -C "$R" config --unset status.showUntrackedFiles
+
+echo "12. an esp export file that fails when sourced refuses, even with rustc +esp on PATH"
+echo 'return 1' > "$W/bad-export.sh"
+rc=$(run env ESP_EXPORT="$W/bad-export.sh" bash tools/release_host.sh)
+if [ "$rc" = 2 ] && ! has build; then ok "rc 2, nothing built"; else bad "rc $rc"; fi
+
+echo "13. re-checked right before the publish"
+( cd "$W/other" && git pull -q --ff-only origin main )
+before="$(git -C "$W/origin.git" rev-parse main)"
+rc=$(run env FAKE_ON_S3="cd $W/other && echo z >> g && git commit -qam on && git push -q origin HEAD:main" bash tools/release_host.sh)
+if [ "$rc" = 0 ] && has publish && [ "$(git -C "$W/origin.git" rev-parse main)" != "$before" ]; then ok "main moved on during the build, the built commit is still on it: published"; else bad "rc $rc"; fi
+( cd "$R" && git pull -q --ff-only origin main )
+rc=$(run env FAKE_ON_S3="cd $W/other && git checkout -q --orphan rewrite && git commit -qm rewrite && git push -q -f origin HEAD:main" bash tools/release_host.sh)
+if [ "$rc" = 2 ] && ! has publish && grep -q 'no longer on' "$W/out"; then ok "main force-pushed away from the built commit: refused"; else bad "rc $rc"; fi
+( cd "$W/other" && git checkout -q main && git push -q -f origin main ) && ( cd "$R" && git fetch -q && git reset -q --hard origin/main )
+rc=$(run env FAKE_ON_S3="echo changed >> $R/tools/build_hand.sh" bash tools/release_host.sh)
+if [ "$rc" = 2 ] && ! has publish && grep -q 'changed during the build' "$W/out"; then ok "a tracked change during the build: refused"; else bad "rc $rc"; fi
+( cd "$R" && git checkout -q -- tools/build_hand.sh )
+
+echo "14. usage"
 rc=$(rh --publish-anyway)
 if [ "$rc" = 2 ] && ! has build; then ok "unknown argument refused"; else bad "rc $rc"; fi
 

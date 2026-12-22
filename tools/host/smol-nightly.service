@@ -8,7 +8,7 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=%h/srv/wt/smol-nightly
 Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
-ExecStartPre=/usr/bin/git fetch -q origin refs/heads/main
-ExecStartPre=/usr/bin/git checkout -q --detach FETCH_HEAD
-ExecStart=%h/Projects/dreamteam/scripts/heavy-run.sh --who smol-nightly -- /bin/bash tools/release_host.sh
+# One lock around fetch, checkout and run (release_host.sh checks it is held): no other run, by hand or by
+# unit, can move this tree while a build reads it. Held while heavy-run queues, too.
+ExecStart=/usr/bin/flock -n -E 75 %h/srv/wt/smol-nightly/.git/smol-publish.lock /bin/bash -c 'git fetch -q origin refs/heads/main && git checkout -q --detach FETCH_HEAD && exec %h/Projects/dreamteam/scripts/heavy-run.sh --who smol-nightly -- env SMOL_PUBLISH_LOCK_HELD=1 /bin/bash tools/release_host.sh'
 TimeoutStartSec=3h

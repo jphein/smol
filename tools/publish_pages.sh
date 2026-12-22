@@ -12,7 +12,9 @@
 # MAIN ONLY. It refuses unless HEAD is exactly the main that PAGES_REMOTE (origin) has now (fetched here) and no
 # tracked file differs from HEAD. The commit is built with git plumbing and a private index, so the checkout
 # never changes; its parent is the remote's gh-pages as it is now (a root commit when there is none), and its
-# message names the source commit and the site/ tree hash, which is what --if-changed compares.
+# message names the source commit, the site/ tree and a publish key over every input of the published files
+# (site/, the stamp script, names.rs, this script), which is what --if-changed compares. One run per clone
+# (a lock in the git dir); after the push the remote is read back.
 #
 # Usage: tools/publish_pages.sh [--if-changed]
 #   --if-changed: exit 0 without publishing when gh-pages already holds this site/ tree (for a timer).
@@ -32,12 +34,34 @@ case "$#:${1:-}" in
   *) refuse "usage: tools/publish_pages.sh [--if-changed]" ;;
 esac
 
+# ── one run per clone ──────────────────────────────────────────────────────────────────────────────
+# The host units take this lock BEFORE their fetch and checkout and hold it through the run
+# (tools/host/*.service: flock(1) around the whole command), so no checkout can move this tree under a
+# run; they say so with SMOL_PUBLISH_LOCK_HELD=1, and the lock must then be held. A run by hand takes it
+# here; a second run refuses.
+lock="$(git rev-parse --absolute-git-dir)/smol-publish.lock" || refuse "cannot find the git dir"
+if [ "${SMOL_PUBLISH_LOCK_HELD:-}" = 1 ]; then
+  if flock -n "$lock" true 2>/dev/null; then refuse "SMOL_PUBLISH_LOCK_HELD=1 but nothing holds $lock"; fi
+else
+  exec 8>>"$lock"
+  flock -n 8 || refuse "another publish run holds $lock"
+fi
+
 head="$(git rev-parse --verify -q HEAD)" || refuse "cannot read HEAD"
-git diff --quiet HEAD -- || refuse "tracked files differ from HEAD"
+git diff --quiet HEAD -- || refuse "tracked files differ from HEAD (or git diff failed)"
 git fetch -q "$REMOTE" refs/heads/main || refuse "cannot fetch $REMOTE main"
 main="$(git rev-parse --verify -q FETCH_HEAD)" || refuse "no FETCH_HEAD after the fetch"
 [ "$head" = "$main" ] || refuse "HEAD is ${head:0:12}, $REMOTE main is ${main:0:12}: Pages publishes only from main"
 site_tree="$(git rev-parse --verify -q "$head:site")" || refuse "HEAD has no site/ directory"
+# The publish key: everything the published files are made from. site/ itself, the stamp script and the
+# corpus it reads, and this publisher. pages.yml likewise republished only on a site/ change (its path
+# filter), so a main commit that touches none of these leaves the site, and its version.json, as they are.
+key_in=""
+for p in site tools/stamp_site_version.py rust/clock/src/net/names.rs tools/publish_pages.sh; do
+  o="$(git rev-parse --verify -q "$head:$p")" || refuse "HEAD has no $p"
+  key_in+="$p $o"$'\n'
+done
+key="$(printf '%s' "$key_in" | sha256sum | cut -c1-64)"
 
 # The parent is the remote's gh-pages as it is now, never a stale local ref. ls-remote matches the tail of each
 # ref, so only the exact refs/heads/gh-pages counts.
@@ -47,8 +71,8 @@ if [ -n "$parent" ]; then
   git fetch -q "$REMOTE" refs/heads/gh-pages || refuse "cannot fetch gh-pages"
   fetched="$(git rev-parse --verify -q FETCH_HEAD)" || refuse "no FETCH_HEAD for gh-pages"
   [ "$fetched" = "$parent" ] || refuse "gh-pages moved during the fetch; run it again"
-  if [ -n "$if_changed" ] && git log -1 --format=%B "$parent" | grep -qx "site-tree: $site_tree"; then
-    echo "publish_pages: unchanged: gh-pages ${parent:0:7} already holds site/ tree ${site_tree:0:12}"
+  if [ -n "$if_changed" ] && git log -1 --format=%B "$parent" | grep -qx "publish-key: $key"; then
+    echo "publish_pages: unchanged: gh-pages ${parent:0:7} already holds publish key ${key:0:12}"
     exit 0
   fi
 fi
@@ -58,6 +82,12 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/tree"
 git archive "$head" site tools/stamp_site_version.py rust/clock/src/net/names.rs | tar -x -C "$work/tree" \
   || refuse "git archive of site/ failed"
+# A tracked symlink could point the .nojekyll or version.json write at a host file, and a directory symlink
+# would drop out of the index below: none are published.
+if [ -n "$(find "$work/tree/site" -type l -print -quit)" ]; then
+  refuse "site/ holds a symlink ($(cd "$work/tree" && find site -type l | head -3 | tr '\n' ' ')); not published"
+fi
+[ ! -e "$work/tree/site/.nojekyll" ] || refuse "site/.nojekyll is tracked; it is the publisher's to write"
 # The stamp reads its commit from GITHUB_SHA/GITHUB_REF_NAME when set (the archive has no .git); dirty is false.
 GITHUB_SHA="$head" GITHUB_REF_NAME=main GITHUB_REPOSITORY="$SLUG" python3 -I "$work/tree/tools/stamp_site_version.py" \
   || refuse "stamp_site_version.py failed"
@@ -77,6 +107,15 @@ for d, _dirs, names in os.walk(top):
 tree="$(git write-tree)"
 unset GIT_INDEX_FILE
 commit="$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "pages: site/ from ${head:0:12}" -m "source: $head
-site-tree: $site_tree")" || refuse "git commit-tree failed (a committer identity in this clone's git config?)"
-git push -q "$REMOTE" "$commit:refs/heads/gh-pages" || { echo "publish_pages: the push failed; gh-pages is as it was" >&2; exit 1; }
+site-tree: $site_tree
+publish-key: $key")" || refuse "git commit-tree failed (a committer identity in this clone's git config?)"
+# Non-force: a gh-pages that moved since the read above rejects the push. A failed push may still have
+# landed (a lost acknowledgement), so the remote is read back either way.
+pushed=0; git push -q "$REMOTE" "$commit:refs/heads/gh-pages" && pushed=1
+back="$(git ls-remote "$REMOTE" refs/heads/gh-pages | awk '$2 == "refs/heads/gh-pages" { print $1 }')" || back=""
+if [ "$back" != "$commit" ]; then
+  echo "publish_pages: gh-pages on $REMOTE reads '${back:-unreadable}', not ${commit:0:7} (push rc ok=$pushed); not published" >&2
+  exit 1
+fi
+[ "$pushed" = 1 ] || echo "publish_pages: the push reported failure but $REMOTE's gh-pages reads ${commit:0:7}" >&2
 echo "publish_pages: gh-pages is now ${commit:0:7}, site/ of ${head:0:12} (tree ${site_tree:0:12})"

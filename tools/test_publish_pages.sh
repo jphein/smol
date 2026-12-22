@@ -66,9 +66,45 @@ echo dirty >> "$R/site/index.html"; rc=$(pp)
 if [ "$rc" = 2 ] && [ "$(ghp)" = "$second" ]; then ok "rc 2"; else bad "rc $rc"; fi
 ( cd "$R" && git checkout -q -- site/index.html )
 
-echo "7. usage"
-rc=$(pp --force)
-if [ "$rc" = 2 ] && [ "$(ghp)" = "$second" ]; then ok "unknown argument refused"; else bad "rc $rc"; fi
+echo "8. a change to a stamp input (the stamp script) republishes under --if-changed; the key is in the message"
+( cd "$R" && echo '# touched' >> tools/stamp_site_version.py && git commit -qam stamp && git push -q origin HEAD:main )
+rc=$(pp --if-changed)
+if [ "$rc" = 0 ] && [ "$(ghp)" != "$second" ] && git -C "$O" log -1 --format=%B gh-pages | grep -q '^publish-key: [0-9a-f]\{64\}$'; then ok "republished"; else bad "rc $rc"; fi
+third="$(ghp)"
+
+echo "9. a tracked symlink in site/, or a tracked .nojekyll: refused, no host write, gh-pages untouched"
+( cd "$R" && ln -s "$W/victim" site/link && git add site/link && git commit -qm link && git push -q origin HEAD:main )
+echo keep > "$W/victim"
+rc=$(pp)
+if [ "$rc" = 2 ] && [ "$(ghp)" = "$third" ] && [ "$(cat "$W/victim")" = keep ]; then ok "symlink refused"; else bad "rc $rc"; fi
+( cd "$R" && git rm -q site/link && ln -s "$W/victim" site/.nojekyll && git add site/.nojekyll && git commit -qm nj && git push -q origin HEAD:main )
+rc=$(pp)
+if [ "$rc" = 2 ] && [ "$(ghp)" = "$third" ] && [ "$(cat "$W/victim")" = keep ]; then ok ".nojekyll symlink refused, the target untouched"; else bad "rc $rc victim $(cat "$W/victim")"; fi
+( cd "$R" && git rm -q site/.nojekyll && echo x > site/.nojekyll && git add site/.nojekyll && git commit -qm nj2 && git push -q origin HEAD:main )
+rc=$(pp)
+if [ "$rc" = 2 ] && [ "$(ghp)" = "$third" ]; then ok "tracked .nojekyll refused"; else bad "rc $rc"; fi
+( cd "$R" && git rm -q site/.nojekyll && git commit -qm clean && git push -q origin HEAD:main )
+
+echo "10. one run per clone"
+lockf="$R/.git/smol-publish.lock"
+rc=$( ( exec 9>>"$lockf"; flock 9; cd "$R" && bash tools/publish_pages.sh ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 2 ] && [ "$(ghp)" = "$third" ] && grep -q 'another publish run holds' "$W/out"; then ok "held lock refused"; else bad "rc $rc"; fi
+rc=$( ( cd "$R" && SMOL_PUBLISH_LOCK_HELD=1 bash tools/publish_pages.sh ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 2 ] && [ "$(ghp)" = "$third" ]; then ok "SMOL_PUBLISH_LOCK_HELD=1 with no holder refused"; else bad "rc $rc"; fi
+rc=$( ( cd "$R" && flock -n "$lockf" env SMOL_PUBLISH_LOCK_HELD=1 bash tools/publish_pages.sh ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 0 ] && [ "$(ghp)" != "$third" ]; then ok "under the unit's flock it publishes"; else bad "rc $rc"; fi
+fourth="$(ghp)"
+
+echo "11. a rejected push: exit 1 and the remote read back"
+( cd "$R" && echo '<p>four</p>' >> site/index.html && git commit -qam four && git push -q origin HEAD:main )
+printf '#!/bin/sh\nexit 1\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
+rc=$(pp)
+if [ "$rc" = 1 ] && [ "$(ghp)" = "$fourth" ] && grep -q "reads '$fourth'" "$W/out"; then ok "rc 1, gh-pages read back as it was"; else bad "rc $rc"; fi
+rm -f "$O/hooks/pre-receive"
+
+echo "12. usage"
+now="$(ghp)"; rc=$(pp --force)
+if [ "$rc" = 2 ] && [ "$(ghp)" = "$now" ]; then ok "unknown argument refused"; else bad "rc $rc"; fi
 
 echo "test_publish_pages: $pass passed, $fail failed"
 [ "$fail" = 0 ]

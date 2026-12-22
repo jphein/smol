@@ -22,7 +22,8 @@
 # Usage: tools/release_host.sh [--stage-only DIR]
 # Env: RELEASE_REMOTE (origin), GH_REPO (jphein/smol), ESP_EXPORT (~/export-esp.sh), TMPDIR.
 # Exit: 0 published (or staged) · 1 a build or the publish failed (publish_nightly commits nothing on failure)
-#       · 2 refused before any build (ref, tree, toolchain, usage).
+#       · 2 refused, nothing published (lock, ref, tree, toolchain, usage; or HEAD, the tree or main changed
+#       during the build).
 set -euo pipefail
 # A caller's GIT_* could point git at another repository or index; nothing here needs one.
 unset "${!GIT_@}"
@@ -32,7 +33,7 @@ ESPFLASH_PIN="4.7.0"
 REMOTE="${RELEASE_REMOTE:-origin}"
 ESP_EXPORT="${ESP_EXPORT:-$HOME/export-esp.sh}"
 export GH_REPO="${GH_REPO:-jphein/smol}"
-refuse() { echo "release_host: REFUSING: $* (nothing built, nothing published)" >&2; exit 2; }
+refuse() { echo "release_host: REFUSING: $* (nothing published)" >&2; exit 2; }
 say() { echo "release_host: $*"; }
 
 stage_only=""
@@ -42,9 +43,26 @@ case "$#:${1:-}" in
   *) refuse "usage: tools/release_host.sh [--stage-only DIR]" ;;
 esac
 
+# ── one run per clone ──────────────────────────────────────────────────────────────────────────────
+# The host units take this lock BEFORE their fetch and checkout and hold it through the run
+# (tools/host/*.service: flock(1) around the whole command), so no checkout can move this tree under a
+# run; they say so with SMOL_PUBLISH_LOCK_HELD=1, and the lock must then be held. A run by hand takes it
+# here; a second run refuses.
+lock="$(git rev-parse --absolute-git-dir)/smol-publish.lock" || refuse "cannot find the git dir"
+if [ "${SMOL_PUBLISH_LOCK_HELD:-}" = 1 ]; then
+  if flock -n "$lock" true 2>/dev/null; then refuse "SMOL_PUBLISH_LOCK_HELD=1 but nothing holds $lock"; fi
+else
+  exec 8>>"$lock"
+  flock -n 8 || refuse "another publish run holds $lock"
+fi
+
 # ── ref and tree ────────────────────────────────────────────────────────────────────────────────────
 head="$(git rev-parse --verify -q HEAD)" || refuse "cannot read HEAD"
-[ -z "$(git status --porcelain)" ] || refuse "the working tree is not clean (git status --porcelain); the scripts and manifests run from it"
+clean() { # the tree is exactly HEAD: no tracked change, no untracked file whatever status.showUntrackedFiles says
+  local st; st="$(git status --porcelain --untracked-files=all)" || return 2
+  [ -z "$st" ]
+}
+clean || refuse "the working tree is not clean or cannot be read (git status); the scripts and manifests run from it"
 if [ -z "$stage_only" ]; then
   git fetch -q "$REMOTE" refs/heads/main || refuse "cannot fetch $REMOTE main"
   main="$(git rev-parse --verify -q FETCH_HEAD)" || refuse "no FETCH_HEAD after the fetch"
@@ -61,7 +79,8 @@ for t in riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf; do
   grep -qx "$t" <<<"$installed" || refuse "rustup target $t is not installed"
 done
 [ -r "$ESP_EXPORT" ] || refuse "no esp export file at $ESP_EXPORT (espup install --export-file)"
-esp="$(set +u; . "$ESP_EXPORT" >/dev/null 2>&1; rustc +esp --version --verbose 2>/dev/null | sed -n 's/^release: //p')" || esp=""
+esp="$(set +u; . "$ESP_EXPORT" >/dev/null 2>&1 || exit 3; rustc +esp --version --verbose 2>/dev/null | sed -n 's/^release: //p')" \
+  || refuse "sourcing $ESP_EXPORT or running rustc +esp failed"
 [ "$esp" = "$XTENSA_PIN" ] || refuse "rustc +esp reports '${esp:-unreadable}', pinned is $XTENSA_PIN"
 say "ref ${head:0:12}, espflash $ef, esp $esp, riscv targets present"
 
@@ -89,15 +108,23 @@ build riscv-artifacts env -u TMPDIR bash tools/release_targets.sh "$S/riscv-arti
 # The GUI job's sabotage test of the credential assertion, on an archive copy: the selftest writes and then
 # deletes targets/c6-watch/.cargo/config.toml, which on a developer's tree holds real credentials.
 mkdir -p "$work/gui"
-git archive HEAD targets/c6-watch | tar -x -C "$work/gui"
+git archive "$head" targets/c6-watch | tar -x -C "$work/gui"
 CI_PROVISION_GUI_SELFTEST=1 bash tools/ci_provision_gui.sh "$work/gui/targets/c6-watch" riscv32imac-unknown-none-elf \
   || { echo "release_host: FAIL riscv-gui-artifacts (the credential assertion selftest)" >&2; exit 1; }
 build riscv-gui-artifacts env -u TMPDIR bash tools/release_targets.sh "$S/riscv-gui-artifacts" c6-watch c5-cyd
-build s3-artifact bash -c 'set +u; . "$1" >/dev/null; set -u; shift; exec env -u TMPDIR bash "$@"' _ "$ESP_EXPORT" \
+build s3-artifact bash -c 'set +u; . "$1" >/dev/null || { echo "release_host: sourcing $1 failed" >&2; exit 1; }; set -u; shift; exec env -u TMPDIR bash "$@"' _ "$ESP_EXPORT" \
   tools/release_targets.sh "$S/s3-artifact" s3-cyd
 
 if [ -n "$stage_only" ]; then say "staged in $S (--stage-only: nothing published)"; exit 0; fi
 
 # ── publish: the workflow's publish job, the same script ──────────────────────────────────────────
+# Again, right before the write: HEAD is still the commit that was built, the tree is still clean, and that
+# commit is still on origin's main (main may have moved on during a long build; a commit main no longer
+# contains, after a force-push, is refused).
+[ "$(git rev-parse --verify -q HEAD)" = "$head" ] || refuse "HEAD moved during the build"
+clean || refuse "the working tree changed during the build"
+git fetch -q "$REMOTE" refs/heads/main || refuse "cannot re-fetch $REMOTE main before publishing"
+now="$(git rev-parse --verify -q FETCH_HEAD)" || refuse "no FETCH_HEAD before publishing"
+git merge-base --is-ancestor "$head" "$now" || refuse "${head:0:12} is no longer on $REMOTE main (${now:0:12}); not publishing"
 if ! bash tools/publish_nightly.sh "$S"; then echo "release_host: FAIL publish (publish_nightly)" >&2; exit 1; fi
 say "published the nightly from ${head:0:12} to $GH_REPO"

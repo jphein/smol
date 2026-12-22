@@ -7,7 +7,6 @@ After=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=%h/srv/wt/smol-pages
-ExecStartPre=/usr/bin/git fetch -q origin refs/heads/main
-ExecStartPre=/usr/bin/git checkout -q --detach FETCH_HEAD
-ExecStart=/bin/bash tools/publish_pages.sh --if-changed
+# One lock around fetch, checkout and run (publish_pages.sh checks it is held).
+ExecStart=/usr/bin/flock -n -E 75 %h/srv/wt/smol-pages/.git/smol-publish.lock /bin/bash -c 'git fetch -q origin refs/heads/main && git checkout -q --detach FETCH_HEAD && exec env SMOL_PUBLISH_LOCK_HELD=1 /bin/bash tools/publish_pages.sh --if-changed'
 TimeoutStartSec=10min
