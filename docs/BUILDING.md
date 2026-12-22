@@ -75,6 +75,17 @@ espflash flash --port /dev/ttyACM0 target/riscv32imc-unknown-none-elf/release/cl
 ```
 Feature tiers: default = Clock + Snake · `--features wifi` = + NTP · `--features espnow` = + ESP-NOW peer LED/mesh + Bench.
 
+⚠️ **The no-radio `default` tier is ELF-only (#395).** It builds, but `espflash save-image` 4.5.0
+refuses to package it (*"application descriptor ... missing"*): `esp_bootloader_esp_idf::esp_app_desc!()`
+is `wifi`-gated in `main.rs`, and `esp-bootloader-esp-idf` is a `wifi`-only dependency, so the
+`default` build emits no descriptor. espflash 4.x requires one. This is why the nightly ships
+`smol-esp32c3-default.elf` and no `default` `.bin` (`docs/RELEASES.md`). `espflash flash` uses the
+same image builder, so expect v4 to refuse to flash it over USB too. *(Not verified on a board.
+Nor is espflash v3, which does not require the descriptor, verified as a way round it.)* Every
+radio tier (`wifi` and above) carries the descriptor and packages normally. The gate is
+deliberate: widening `esp_app_desc!()` to `hw` would pull a crate into `default`, which the tier
+exclusion checks (#44/#351) hold byte-free of higher tiers' code. That is a separate decision.
+
 ## Gotchas (the ones that cost us time)
 
 - ⚠️ **After ANY OTA, a USB flash silently lands in the slot that will not run.** The OTA left otadata pointing at `ota_1`; a subsequent `espflash` write goes to `ota_0`, succeeds, and the board keeps booting the OTA'd image. It reads as a brick or a failed flash and is **neither** — you flashed fine, into the slot the bootloader is not selecting. Clear otadata first, then reset, then flash:

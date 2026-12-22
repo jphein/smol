@@ -278,7 +278,9 @@ first showed it was retired 2026-12-20).
 ESP-IDF *application descriptor* is missing. The `esp_app_desc!()` macro is `wifi`-gated in
 `main.rs`, so the no-radio build never emits one, and espflash 4.5 hard-requires it — with or
 without a partition table. The ELF is attached for completeness; **the no-radio tier is not
-packageable as a flashable image today.** Filed as a follow-up rather than papered over.
+packageable as a flashable image today.** This is the declared state (#395), also recorded in
+`docs/BUILDING.md`; widening the macro to `hw` would put a crate into the byte-free `default` tier
+(#44/#351) and is a separate decision.
 
 ---
 
