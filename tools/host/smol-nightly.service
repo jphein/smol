@@ -1,0 +1,14 @@
+# The public nightly from a lane host (tools/release_host.sh; Flow 0d3d5064). A user unit on serialhub, in its
+# own clone so the hourly Pages check can never move the tree under a build. Install: CLAUDE.md "Publishing".
+[Unit]
+Description=smol public nightly from this host (tools/release_host.sh)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/srv/wt/smol-nightly
+Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/usr/bin/git fetch -q origin refs/heads/main
+ExecStartPre=/usr/bin/git checkout -q --detach FETCH_HEAD
+ExecStart=%h/Projects/dreamteam/scripts/heavy-run.sh --who smol-nightly -- /bin/bash tools/release_host.sh
+TimeoutStartSec=3h

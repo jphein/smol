@@ -1,0 +1,13 @@
+# The site from a lane host (tools/publish_pages.sh --if-changed; Flow 0d3d5064): publishes only when main's site/
+# tree differs from what gh-pages holds. Its own clone, with a committer identity in its git config.
+[Unit]
+Description=smol site to gh-pages from this host (tools/publish_pages.sh)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/srv/wt/smol-pages
+ExecStartPre=/usr/bin/git fetch -q origin refs/heads/main
+ExecStartPre=/usr/bin/git checkout -q --detach FETCH_HEAD
+ExecStart=/bin/bash tools/publish_pages.sh --if-changed
+TimeoutStartSec=10min

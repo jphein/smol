@@ -1,0 +1,10 @@
+# release-targets.yml's schedule: 07:47 UTC nightly.
+[Unit]
+Description=smol public nightly, 07:47 UTC
+
+[Timer]
+OnCalendar=*-*-* 07:47:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

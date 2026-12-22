@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# release_host.sh — release-targets.yml's work on a lane host, off GitHub Actions (JP 2026-12-15: Actions off on
+# jphein repos; Flow 0d3d5064). It replaces the RUNNER and nothing else:
+#   * the builds are tools/release_targets.sh with the workflow's three target groups, each staged in its own
+#     set directory as the build jobs' upload-artifact steps did (riscv-artifacts, riscv-gui-artifacts,
+#     s3-artifact), the GUI credential assertion sabotage-tested first as that job did;
+#   * the publish is tools/publish_nightly.sh, unchanged: one complete set or nothing, the same asset names, the
+#     per-run SHA256SUMS-<date>-g<hash> manifest and the plain SHA256SUMS copy (docs/RELEASES.md).
+# Run it through the heavy-job queue on a gate host (serialhub):
+#   ~/Projects/dreamteam/scripts/heavy-run.sh --who <lane> -- bash tools/release_host.sh
+#
+# MAIN ONLY (#571). It publishes the PUBLIC nightly, so it refuses unless HEAD is exactly the main that
+# RELEASE_REMOTE (origin) has now (fetched here, never a stale local ref) and the working tree is clean,
+# untracked files included: release_targets.sh reads the targets/ manifests and runs the tools/ scripts from
+# this tree, not from the archive. --stage-only DIR builds and stages into DIR (new or empty) and never
+# publishes, from any ref: that is how a build change is tried.
+#
+# TOOLCHAINS, checked before any build (the workflow's pins): espflash at ESPFLASH_PIN (the workflow took
+# "latest", which was 4.7.0 on 2026-12-22; pinned here so a host build is repeatable), the riscv32imc and
+# riscv32imac rustup targets, and 'rustc +esp' at tools/build_hand.sh's XTENSA_PIN after sourcing ESP_EXPORT.
+#
+# Usage: tools/release_host.sh [--stage-only DIR]
+# Env: RELEASE_REMOTE (origin), GH_REPO (jphein/smol), ESP_EXPORT (~/export-esp.sh), TMPDIR.
+# Exit: 0 published (or staged) · 1 a build or the publish failed (publish_nightly commits nothing on failure)
+#       · 2 refused before any build (ref, tree, toolchain, usage).
+set -euo pipefail
+# A caller's GIT_* could point git at another repository or index; nothing here needs one.
+unset "${!GIT_@}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+ESPFLASH_PIN="4.7.0"
+REMOTE="${RELEASE_REMOTE:-origin}"
+ESP_EXPORT="${ESP_EXPORT:-$HOME/export-esp.sh}"
+export GH_REPO="${GH_REPO:-jphein/smol}"
+refuse() { echo "release_host: REFUSING: $* (nothing built, nothing published)" >&2; exit 2; }
+say() { echo "release_host: $*"; }
+
+stage_only=""
+case "$#:${1:-}" in
+  0:) ;;
+  2:--stage-only) stage_only="$2" ;;
+  *) refuse "usage: tools/release_host.sh [--stage-only DIR]" ;;
+esac
+
+# ── ref and tree ────────────────────────────────────────────────────────────────────────────────────
+head="$(git rev-parse --verify -q HEAD)" || refuse "cannot read HEAD"
+[ -z "$(git status --porcelain)" ] || refuse "the working tree is not clean (git status --porcelain); the scripts and manifests run from it"
+if [ -z "$stage_only" ]; then
+  git fetch -q "$REMOTE" refs/heads/main || refuse "cannot fetch $REMOTE main"
+  main="$(git rev-parse --verify -q FETCH_HEAD)" || refuse "no FETCH_HEAD after the fetch"
+  [ "$head" = "$main" ] || refuse "HEAD is ${head:0:12}, $REMOTE main is ${main:0:12}: the nightly publishes only from main (#571); use --stage-only to try a build"
+fi
+
+# ── toolchains ──────────────────────────────────────────────────────────────────────────────────────
+XTENSA_PIN="$(sed -n 's/^XTENSA_PIN="\([^"]*\)"$/\1/p' tools/build_hand.sh)"
+[ -n "$XTENSA_PIN" ] || refuse "cannot read XTENSA_PIN from tools/build_hand.sh"
+ef="$(espflash --version 2>/dev/null | awk 'NR==1 {print $2}')" || ef=""
+[ "$ef" = "$ESPFLASH_PIN" ] || refuse "espflash reports '${ef:-none}', pinned is $ESPFLASH_PIN"
+installed="$(rustup target list --installed 2>/dev/null)" || refuse "cannot list rustup targets"
+for t in riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf; do
+  grep -qx "$t" <<<"$installed" || refuse "rustup target $t is not installed"
+done
+[ -r "$ESP_EXPORT" ] || refuse "no esp export file at $ESP_EXPORT (espup install --export-file)"
+esp="$(set +u; . "$ESP_EXPORT" >/dev/null 2>&1; rustc +esp --version --verbose 2>/dev/null | sed -n 's/^release: //p')" || esp=""
+[ "$esp" = "$XTENSA_PIN" ] || refuse "rustc +esp reports '${esp:-unreadable}', pinned is $XTENSA_PIN"
+say "ref ${head:0:12}, espflash $ef, esp $esp, riscv targets present"
+
+# ── stage ───────────────────────────────────────────────────────────────────────────────────────────
+work="$(mktemp -d "${TMPDIR:-/var/tmp}/release-host.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+if [ -n "$stage_only" ]; then
+  mkdir -p "$stage_only"
+  [ -z "$(ls -A "$stage_only")" ] || refuse "--stage-only $stage_only is not empty"
+  S="$(cd "$stage_only" && pwd)"
+else
+  S="$work/staged"; mkdir -p "$S"
+fi
+# release_targets.sh builds at ${TMPDIR:-$ROOT/tmp}/release-targets-canon, and that path being CONSTANT is what
+# makes two runs byte-identical (its header); heavy-run gives every run a private TMPDIR, so the builds run with
+# TMPDIR unset: $ROOT/tmp (gitignored) is the canonical path on this host.
+build() { # set-name, then the command that fills $S/set-name
+  local set="$1"; shift
+  mkdir -p "$S/$set"
+  if ! "$@"; then echo "release_host: FAIL $set (build)" >&2; exit 1; fi
+  compgen -G "$S/$set/*.bin" >/dev/null || { echo "release_host: FAIL $set (built nothing)" >&2; exit 1; }
+  say "PASS $set: $(cd "$S/$set" && ls | tr '\n' ' ')"
+}
+build riscv-artifacts env -u TMPDIR bash tools/release_targets.sh "$S/riscv-artifacts" c3
+# The GUI job's sabotage test of the credential assertion, on an archive copy: the selftest writes and then
+# deletes targets/c6-watch/.cargo/config.toml, which on a developer's tree holds real credentials.
+mkdir -p "$work/gui"
+git archive HEAD targets/c6-watch | tar -x -C "$work/gui"
+CI_PROVISION_GUI_SELFTEST=1 bash tools/ci_provision_gui.sh "$work/gui/targets/c6-watch" riscv32imac-unknown-none-elf \
+  || { echo "release_host: FAIL riscv-gui-artifacts (the credential assertion selftest)" >&2; exit 1; }
+build riscv-gui-artifacts env -u TMPDIR bash tools/release_targets.sh "$S/riscv-gui-artifacts" c6-watch c5-cyd
+build s3-artifact bash -c 'set +u; . "$1" >/dev/null; set -u; shift; exec env -u TMPDIR bash "$@"' _ "$ESP_EXPORT" \
+  tools/release_targets.sh "$S/s3-artifact" s3-cyd
+
+if [ -n "$stage_only" ]; then say "staged in $S (--stage-only: nothing published)"; exit 0; fi
+
+# ── publish: the workflow's publish job, the same script ──────────────────────────────────────────
+if ! bash tools/publish_nightly.sh "$S"; then echo "release_host: FAIL publish (publish_nightly)" >&2; exit 1; fi
+say "published the nightly from ${head:0:12} to $GH_REPO"
