@@ -22,7 +22,7 @@
 # "latest", which was 4.7.0 on 2026-12-22; pinned here so a host build is repeatable), the riscv32imc and
 # riscv32imac rustup targets, and 'rustc +esp' at tools/build_hand.sh's XTENSA_PIN after sourcing ESP_EXPORT.
 #
-# Usage: tools/release_host.sh [--stage-only DIR]
+# Usage: tools/release_host.sh [--stage-only DIR]   (from the clone bind-mounted at /home/runner/work/smol/smol)
 # Env: RELEASE_REMOTE (origin), GH_REPO (jphein/smol), ESP_EXPORT (~/export-esp.sh), TMPDIR.
 # Exit: 0 published (or staged) · 1 a build or the publish failed (publish_nightly commits nothing on failure)
 #       · 2 refused, nothing published (lock, ref, tree, toolchain, usage; or HEAD, the tree or main changed
@@ -38,6 +38,19 @@ ESP_EXPORT="${ESP_EXPORT:-$HOME/export-esp.sh}"
 export GH_REPO="${GH_REPO:-jphein/smol}"
 refuse() { echo "release_host: REFUSING: $* (nothing published)" >&2; exit 2; }
 say() { echo "release_host: $*"; }
+
+# ── the canonical build path (Sen 16:2x 12-22, Flow 0d3d5064) ──────────────────────────────────────
+# The image is a function of the ABSOLUTE path the tree is built at: rust/clock's path dependencies carry it
+# into cargo's SourceId and from there into unit hashes and the layout (tools/repro_at_canonical.sh, #327).
+# Actions built every published nightly at /home/runner/work/smol/smol, so every build here runs at that same
+# path, with the clone BIND-MOUNTED there (a symlink does not count: cargo canonicalizes, and so does pwd -P).
+# tools/host/smol-nightly.service does the bind and unmounts it; by hand (passwordless sudo, as on serialhub):
+#   sudo mkdir -p $CANON_ROOT && sudo mount --bind <clone> $CANON_ROOT && cd $CANON_ROOT
+#   bash tools/release_host.sh --stage-only DIR; cd /; sudo umount $CANON_ROOT
+# Checked before anything else, the lock included: a build anywhere else refuses.
+CANON_ROOT="/home/runner/work/smol/smol"
+real="$(pwd -P)" || refuse "cannot read the physical path of $ROOT"
+[ "$real" = "$CANON_ROOT" ] || refuse "this tree is at $real, not at the canonical build path $CANON_ROOT: bind-mount the clone there (a symlink does not count); a build anywhere else is not the published bytes"
 
 stage_only=""
 case "$#:${1:-}" in
@@ -106,7 +119,7 @@ else
 fi
 # release_targets.sh builds at ${TMPDIR:-$ROOT/tmp}/release-targets-canon, and that path being CONSTANT is what
 # makes two runs byte-identical (its header); heavy-run gives every run a private TMPDIR, so the builds run with
-# TMPDIR unset: $ROOT/tmp (gitignored) is the canonical path on this host.
+# TMPDIR unset: $ROOT/tmp (gitignored) under $CANON_ROOT, the path the Actions runner built at (TMPDIR unset there).
 build() { # set-name, then the command that fills $S/set-name
   local set="$1"; shift
   mkdir -p "$S/$set"

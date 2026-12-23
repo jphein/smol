@@ -39,6 +39,11 @@ git clone -q "$W/origin.git" "$W/repo" 2>/dev/null
 R="$W/repo"
 mkdir -p "$R/tools" "$R/targets/c6-watch"
 cp "$SUT" "$R/tools/release_host.sh"
+# The fixture stands at its own canonical path: the copy's CANON_ROOT is the fixture's physical path (case 0 proves
+# the shipped value and the refusal anywhere else).
+Rp="$(cd "$R" && pwd -P)"
+sed -i "s|^CANON_ROOT=\"/home/runner/work/smol/smol\"$|CANON_ROOT=\"$Rp\"|" "$R/tools/release_host.sh"
+grep -qx "CANON_ROOT=\"$Rp\"" "$R/tools/release_host.sh" || { echo "fixture: CANON_ROOT not rewritten"; exit 1; }
 echo 'XTENSA_PIN="1.95.0.0"' > "$R/tools/build_hand.sh"
 echo '[workspace]' > "$R/targets/c6-watch/Cargo.toml"
 printf '/tmp/\n' > "$R/.gitignore"
@@ -67,6 +72,26 @@ export FAKE_REPO="$R"
 run() { : > "$W/log"; ( cd "$R" && env -u FAKE_FAIL "$@" ) > "$W/out" 2>&1; echo $?; }
 rh() { run bash tools/release_host.sh "$@"; }
 has() { grep -q -- "$1" "$W/log"; }
+
+echo "0. the canonical build path: the shipped value, the unit binds that path, and anywhere else refuses"
+canon="/home/runner/work/smol/smol"
+if grep -qx "CANON_ROOT=\"$canon\"" "$SUT" && grep -q "c=$canon;" "$ROOT/tools/host/smol-nightly.service" \
+   && grep -q "^ExecStopPost=.*umount $canon" "$ROOT/tools/host/smol-nightly.service"; then
+  ok "CANON_ROOT is $canon; the unit binds it and unmounts it"; else bad "CANON_ROOT or the unit's bind path drifted"; fi
+if [ "$(cd "$ROOT" && pwd -P)" != "$canon" ]; then
+  : > "$W/log"; ( cd "$W" && bash "$SUT" --stage-only "$W/never" ) > "$W/out" 2>&1; rc=$?
+  if [ "$rc" = 2 ] && ! has build && [ ! -e "$W/never" ] && grep -q 'not at the canonical build path' "$W/out"; then
+    ok "the shipped script in this checkout ($(cd "$ROOT" && pwd -P)) refuses, nothing built"; else bad "rc $rc"; fi
+else ok "(this checkout IS the canonical path: the shipped-script refusal is shown by the clone below)"; fi
+git clone -q "$W/origin.git" "$W/elsewhere" 2>/dev/null
+rc=$(run bash -c "cd '$W/elsewhere' && bash tools/release_host.sh --stage-only '$W/never'")
+if [ "$rc" = 2 ] && ! has build && [ ! -e "$W/never" ] && grep -q 'not at the canonical build path' "$W/out"; then
+  ok "a clone of the same commit at another path refuses"; else bad "rc $rc"; fi
+sed -i "s|^CANON_ROOT=.*|CANON_ROOT=\"$W/link\"|" "$W/elsewhere/tools/release_host.sh"; ln -s "$W/elsewhere" "$W/link"
+rc=$(run bash -c "cd '$W/link' && bash tools/release_host.sh --stage-only '$W/never'")
+if [ "$rc" = 2 ] && ! has build && [ ! -e "$W/never" ] && grep -q "tree is at $W/elsewhere, not at" "$W/out"; then
+  ok "a symlink named as the canonical path refuses (cargo would build at the real path)"; else bad "rc $rc"; fi
+rm -rf "$W/link" "$W/elsewhere"
 
 echo "1. on origin's main, clean, pinned toolchains: three sets in order, selftest on an archive copy, one publish"
 rc=$(rh)
@@ -170,13 +195,21 @@ if [ "$rc" = 2 ] && ! has publish && grep -q 'changed during the build' "$W/out"
 ( cd "$R" && git checkout -q -- tools/build_hand.sh )
 
 echo "15. the unit's own command (tools/host/smol-nightly.service ExecStart, heavy-run faked)"
-printf '#!/usr/bin/env bash\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' > "$W/bin/heavy-run"; chmod +x "$W/bin/heavy-run"
+printf '#!/usr/bin/env bash\nwhile [ "$1" != -- ]; do shift; done; shift; echo "heavy-run cwd=$PWD" >> "$FAKE_LOG"; exec "$@"\n' > "$W/bin/heavy-run"; chmod +x "$W/bin/heavy-run"
+# sudo faked: no real bind here; the unit's canonical path is replaced by the fixture's own (a bind onto itself),
+# and the log shows the mount before the build and the umount after it, on success and on failure.
+printf '#!/usr/bin/env bash\n[ "$1" = -n ] || exit 9; shift; case "$1" in mkdir) exit 0 ;; mount|umount) echo "sudo $*" >> "$FAKE_LOG"; exit 0 ;; esac; exit 9\n' > "$W/bin/sudo"; chmod +x "$W/bin/sudo"
 cmd="$(sed -n 's/^ExecStart=//p' "$ROOT/tools/host/smol-nightly.service")"
-cmd="${cmd//\$\$/\$}"; cmd="${cmd//%h\/Projects\/dreamteam\/scripts\/heavy-run.sh/$W/bin/heavy-run}"
+cmd="${cmd//\$\$/\$}"; cmd="${cmd//%h\/Projects\/dreamteam\/scripts\/heavy-run.sh/$W/bin/heavy-run}"; cmd="${cmd//\/home\/runner\/work\/smol\/smol/$Rp}"
 unit() { : > "$W/log"; ( cd "$R" && eval "$cmd" ) > "$W/out" 2>&1; echo $?; }
 ( cd "$W/other" && git pull -q --ff-only origin main && echo u >> g && git commit -qam unit && git push -q origin HEAD:main )
 rc=$(unit)
 if [ "$rc" = 0 ] && has publish && [ "$(git -C "$R" rev-parse HEAD)" = "$(git -C "$W/origin.git" rev-parse main)" ]; then ok "fetch, checkout, build, publish under the handed-down lock"; else bad "rc $rc"; fi
+seq="$(grep -E '^(sudo|heavy-run|build c3|publish)' "$W/log" | awk '{print $1, $2}' | tr '\n' '|')"
+if [ "$seq" = "sudo mount|heavy-run cwd=$Rp|build c3|publish fake/repo|sudo umount|" ]; then ok "bind-mounted before the run, from the canonical path, unmounted after"; else bad "sequence $seq"; fi
+( cd "$W/other" && echo f >> g && git commit -qam fail && git push -q origin HEAD:main )
+rc=$( : > "$W/log"; ( cd "$R" && FAKE_FAIL=s3-cyd eval "$cmd" ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 1 ] && ! has publish && [ "$(grep -c '^sudo umount' "$W/log")" = 1 ]; then ok "a failed build still unmounts (rc 1)"; else bad "rc $rc"; fi
 rc=$( : > "$W/log"; ( exec 9>>"$R/.git/smol-publish.lock"; flock 9; cd "$R" && eval "$cmd" ) > "$W/out" 2>&1; echo $? )
 if [ "$rc" = 75 ] && ! has build; then ok "the lock held: 75, no checkout"; else bad "rc $rc"; fi
 echo keep > "$R/tmp-ignored"; echo '/tmp-ignored' >> "$R/.git/info/exclude"
