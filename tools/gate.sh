@@ -1059,6 +1059,19 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_publish_nightly"
   fi
 
+  # Flow 0d3d5064: the nightly and the site publish from a lane host, off Actions. release_host.sh refuses
+  # off main, on a dirty tree or off the toolchain pins before any build and publishes only a complete
+  # staging; publish_pages.sh commits exactly site/ + version.json + .nojekyll to gh-pages from main.
+  # Fakes and a local bare origin: no network, no release, no gh-pages touched.
+  step "host publishers (release_host, publish_pages; Flow 0d3d5064)"
+  for t in test_release_host test_publish_pages; do
+    if out=$(bash "$ROOT/tools/$t.sh" 2>&1); then
+      printf '%s\n' "$out" | tail -1; ok "$t"
+    else
+      printf '%s\n' "$out" | sed 's/^/        /'; bad "$t"
+    fi
+  done
+
   step "Cargo.lock freshness gate regression suite (#460)"
   if out=$("$ROOT/tools/test_lock_fresh.sh" 2>&1); then
     printf '%s\n' "$out" | tail -2; ok "test_lock_fresh"

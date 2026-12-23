@@ -1,0 +1,19 @@
+# The public nightly from a lane host (tools/release_host.sh; Flow 0d3d5064). A user unit on serialhub, in its
+# own clone so the hourly Pages check can never move the tree under a build. Install: CLAUDE.md "Publishing".
+[Unit]
+Description=smol public nightly from this host (tools/release_host.sh)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/srv/wt/smol-nightly
+Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+# One lock around fetch, checkout and run, handed down as fd 8 (the script checks it holds it; heavy-run passes
+# every descriptor but 9 to its job). The checkout runs only on a clean clone and never overwrites an ignored
+# file (--no-overwrite-ignore). $$ is systemd's escape for the shell's $.
+# The build path is pinned (tools/release_host.sh CANON_ROOT): the clone is bind-mounted at the runner's path
+# for the run and unmounted when it ends (the EXIT trap; ExecStopPost if the unit is killed). sudo -n: serialhub's
+# passwordless sudo (Sen 16:2x 12-22).
+ExecStart=/bin/bash -c 'exec 8>>.git/smol-publish.lock && flock -n 8 || exit 75; test -z "$(git status --porcelain --untracked-files=all)" || { echo "the clone is not clean: no checkout" >&2; exit 1; }; git fetch -q origin refs/heads/main && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD || exit 1; c=/home/runner/work/smol/smol; if mountpoint -q "$c"; then echo "$c is already a mount point: no second bind" >&2; exit 1; fi; sudo -n mkdir -p "$c" && sudo -n mount --bind "$PWD" "$c" || exit 1; un() { cd / && sudo -n umount "$c"; }; trap un EXIT; cd "$c" && %h/Projects/dreamteam/scripts/heavy-run.sh --who smol-nightly -- env SMOL_PUBLISH_LOCK_FD=8 /bin/bash tools/release_host.sh'
+ExecStopPost=-/bin/bash -c 'if mountpoint -q /home/runner/work/smol/smol; then sudo -n umount /home/runner/work/smol/smol; fi'
+TimeoutStartSec=3h

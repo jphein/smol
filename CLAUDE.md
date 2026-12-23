@@ -30,8 +30,35 @@ The steps the retired workflows ran, and where each one runs now:
 | `xtensa-spike.yml` (a runner-provisioning spike, not a gate) | retired with Actions; the S3 builds in `tools/gate.sh hand` |
 | `status-check.yml` (weekly #148 re-test) | `tools/status_check.sh` by hand after any #148 edit (DOC-UPKEEP step 3) |
 
-Two workflows stay on Actions because they publish and do not gate: `release-targets.yml` (the
-public nightly) and `pages.yml` (the site).
+Two workflows publish and do not gate: `release-targets.yml` (the public nightly) and `pages.yml` (the
+site). Both move to a lane host (Flow 0d3d5064); the workflows are deleted, and Actions turned off on this
+repo, only after one host-side release and one host-side Pages publish have been read back.
+
+### Publishing from a host
+
+| Was | Now |
+|---|---|
+| `release-targets.yml` (nightly 07:47 UTC) | `tools/release_host.sh` through heavy-run, timer `tools/host/smol-nightly.{service,timer}` |
+| `pages.yml` (on push touching `site/`) | `tools/publish_pages.sh --if-changed`, timer `tools/host/smol-pages.{service,timer}` (hourly :17) |
+
+`release_host.sh` is the workflow's runner, nothing more: the same three target groups through
+`tools/release_targets.sh`, the GUI credential selftest (on an archive copy), and the unchanged
+`tools/publish_nightly.sh` (same names, same SHA256SUMS manifests). Main only, clean tree, pinned
+toolchains (espflash 4.7.0, riscv32imc + riscv32imac, `rustc +esp` at `XTENSA_PIN`), else exit 2 before
+any build. `--stage-only DIR` tries a build from any ref without publishing. Tests:
+`tools/test_release_host.sh`.
+
+`publish_pages.sh` commits `site/` of origin's main (from `git archive`), the stamped `version.json` and
+an empty `.nojekyll` to `gh-pages` with git plumbing; Pages serves branch `gh-pages`, path `/`. Without
+`.nojekyll` a branch site needs Actions for its Jekyll build. Tests: `tools/test_publish_pages.sh`.
+
+Host setup (serialhub, once): espflash 4.7.0 from its release zip, sha256 checked, into `~/.cargo/bin`;
+`git clone` the repo to `~/srv/wt/smol-nightly` and `~/srv/wt/smol-pages` (the latter with
+`user.name`/`user.email` in its git config); copy `tools/host/*` to `~/.config/systemd/user/`,
+`systemctl --user daemon-reload`, enable both timers. Proof lines: the nightly's
+`SHA256SUMS-<date>-g<hash>` on the `nightly` release naming main's hash, and
+`https://jphein.github.io/smol/version.json` naming the same hash after the Pages source is switched to
+`gh-pages`.
 
 ### The Xtensa toolchain on a gate host
 
