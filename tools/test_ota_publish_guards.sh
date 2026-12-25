@@ -17,7 +17,7 @@
 #      and is invisible to any test that only reads exit codes: the old code force-stamped a clean
 #      release onto uncommitted bytes while a comment three lines up said it could not happen. So
 #      level 4 asserts the ENV AT THE CALL, via a stubbed repro_build.sh, not the printed message.
-#   5. the HELP RANGE — usage() hardcodes `sed -n '2,27p'`, a duplicated fact about how far the
+#   5. the HELP RANGE — usage() hardcodes `sed -n '2,29p'`, a duplicated fact about how far the
 #      header comment runs. Both ends are pinned so editing the header without it fails here.
 #
 # NO broker, NO vault, NO publish: `bw` and `mosquitto_pub` are PATH-stubbed to touch a marker and
