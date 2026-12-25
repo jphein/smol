@@ -39,9 +39,13 @@
 #   8. tools/test_check_exclusions.sh — proof that (7)'s arms can actually fail, including the
 #      vacuous-green one (an ELF with no DWARF has an empty file set and every absence "holds")
 #   9. `tools/gate.sh hand` ONLY (not `all`): smol#548, every [hand_build] row compiled by
-#      tools/build_hand.sh from the manifest's recipe. Needs espup + `. ~/export-esp.sh`; CI's
-#      `hand builds` job supplies both. `all` prints a SKIP line for it. The host arm runs
+#      tools/build_hand.sh from the manifest's recipe. Needs espup + `. ~/export-esp.sh`; the
+#      serialhub merge gate has both. `all` prints a SKIP line for it. The host arm runs
 #      tools/test_build_hand.sh, which proves the builder can fail without a toolchain.
+#      Also in `hand`: #544, `clippy -D warnings` on every non-canonical `checks = true` chip
+#      (tools/lint_chips.sh) — (2) lints only the canonical chip, so S3-only code was linted by
+#      nothing — plus tools/test_lint_chips.sh's planted S3-only warning. Its no-toolchain half
+#      (absent `+esp` = SKIP, never pass) runs in the host arm.
 #
 # WHAT IT DOES NOT COVER — read this before trusting a green run:
 #   * `mesh-test`: cannot RUN — it needs a per-board `DEAF_MACS` that only a real board.rs has.
@@ -1341,6 +1345,15 @@ if [ "$run_host" = 1 ]; then
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_tapstone_vendor"
   fi
+
+  # #544: the no-toolchain half of the chip-lint proof — an absent `+esp` is a SKIP (exit 3), never
+  # a pass, and cargo is never invoked. The hand arm runs the planted-warning half, which needs espup.
+  step "chip-lint arm: an absent toolchain skips, never passes (#544)"
+  if out=$("$ROOT/tools/test_lint_chips.sh" --offline 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_lint_chips (offline)"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_lint_chips (offline)"
+  fi
 fi
 
 if [ "$run_hand" = 1 ]; then
@@ -1393,9 +1406,26 @@ if [ "$run_hand" = 1 ]; then
     printf '%s\n' "$out"; tail -15 "$GATE_TMP/gate-tsflash-s3.log" | sed 's/^/        /'
     bad "tapstone flash (esp32s3)"
   fi
+
+  # #544: clippy -D warnings on every NON-canonical `checks = true` chip. The fw arm lints only the
+  # canonical chip and check_chips.sh compiles the others without -D warnings, so code only the S3
+  # compiles was linted by nothing (it carried `unused import: time::Rate` unnoticed). This job has
+  # the toolchain, so an absent one is a FAIL here (--require-toolchains), not a skip. Then the
+  # proof the arm can see: a warning planted in S3-only code, on a mirror, must turn it red.
+  step "clippy -D warnings on the non-canonical chips (#544)"
+  if out=$("$ROOT/tools/lint_chips.sh" --require-toolchains 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "chip lint"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "chip lint"
+  fi
+  if out=$("$ROOT/tools/test_lint_chips.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_lint_chips (planted S3 warning)"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_lint_chips (planted S3 warning)"
+  fi
 elif [ "$WHAT" = all ]; then
   step "hand builds"
-  printf '   \033[33mSKIP\033[0m hand builds need espup: run tools/gate.sh hand (the merge gate runs it on serialhub)\n'
+  printf '   \033[33mSKIP\033[0m hand builds + non-canonical chip lint (#544) need espup: run tools/gate.sh hand (the merge gate runs it on serialhub)\n'
 fi
 
 step "summary"
