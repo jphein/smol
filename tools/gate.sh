@@ -85,7 +85,17 @@
 #         tools/gate.sh host         # host suites only (no riscv toolchain needed)
 #         tools/gate.sh fw           # tiers + clippy + stack only
 #         tools/gate.sh excl         # #351 tier exclusions only
+#         tools/gate.sh hand         # [hand_build] rows (needs the espup toolchain)
+#         tools/gate.sh --help       # this header; there is intentionally NO --json (see below)
 # Env:    CARGO_TARGET_DIR honoured; SMOL_GATE_JOBS caps cargo parallelism.
+#
+# NO --json, ON PURPOSE (#581, `smol tools` interfaces row). gate.sh is a MERGE GATE, not a query: it
+# runs for minutes on serialhub through the heavy-job queue, its product is the human-read log
+# (`gate rc=0 at <time> head <sha>`) that goes on the PR as evidence, and no plan card calls it.
+# A `--json` form would invite a machine caller to treat a green object as the gate having run at the
+# head that merges, which is a claim only the full log and its head sha can make. So the interface
+# registry should list it as a human-run gate (no `json:`), not as a verb with a missing flag.
+# `gate.sh --json` exits 2 and says so; `gate.sh --help` prints this header.
 #
 # `excl` is its own mode because it is the only arm that LINKS every tier, and because it builds
 # with a different cargo PROFILE (`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`) in a different
@@ -98,6 +108,12 @@
 # from a local experiment giving each tier its OWN target dir, so it paid for ten cold DEPENDENCY
 # builds. The shipped path shares one dir and pays only the crate plus the LTO link per tier.
 set -uo pipefail
+
+# #581: --help prints the header (before any work); --json is refused on purpose, see the header.
+case "${1:-}" in
+  -h|--help) sed -n '2,/^set -uo pipefail/p' "$0" | sed '$d'; exit 0 ;;
+  --json)    echo "gate: --json is intentionally not supported: this is a merge gate whose evidence is the human-read log and head sha, with no machine caller (see 'NO --json, ON PURPOSE' in --help)." >&2; exit 2 ;;
+esac
 
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -141,7 +157,7 @@ case "$WHAT" in
   excl) run_host=0; run_fw=0 ;;
   hand) run_host=0; run_fw=0; run_excl=0; run_hand=1 ;;
   all)  ;;
-  *) echo "usage: tools/gate.sh [all|host|fw|excl|hand]" >&2; exit 2 ;;
+  *) echo "usage: tools/gate.sh [all|host|fw|excl|hand|--help]   (no --json: intentional)" >&2; exit 2 ;;
 esac
 
 # shellcheck source=/dev/null
@@ -1125,6 +1141,14 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | tail -1; ok "test_status_check"
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_status_check"
+  fi
+  # #581: --json on ota_verify / release_targets --expected / ota_publish legacy-line, and gate.sh's
+  # declared exclusion. Offline: fixture replay, manifests only, credentials PATH-stubbed.
+  step "tools --json regression suite (#581)"
+  if out=$("$ROOT/tools/test_tools_json.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_tools_json"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_tools_json"
   fi
   # tapstone#132: the S3 station's stack-headroom checker can read both Xtensa prologue forms (its
   # ELF arm runs in `hand`, which has the toolchain). Text only.
