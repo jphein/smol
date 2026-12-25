@@ -1028,6 +1028,14 @@ if [ "$run_host" = 1 ]; then
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_ha_pkg_drift"
   fi
+  # #606: the telemetry package's per-node sensors are generated from ha/telemetry/ (nodes.txt names the live
+  # fleet); this fails on package drift and on a fleet member with no sensor, and observes both red. Pure text.
+  step "HA telemetry package generated + covers the fleet (#606)"
+  if out=$("$ROOT/tools/test_telemetry_package.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_telemetry_package"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_telemetry_package"
+  fi
   # Flow 903f9cf9: the relay collector had no gate at all. Its unit tests (the deploy-stamped /api/version hash
   # among them) and deploy.sh's every exit against a fake host (stub ssh/systemctl/curl; no network). ~3 s.
   step "relay collector unit tests + deploy.sh regression suite (903f9cf9)"
