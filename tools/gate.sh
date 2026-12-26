@@ -975,6 +975,21 @@ if [ "$run_host" = 1 ]; then
     bad "test sdprov-proto"; tail -15 "$log" | sed 's/^/        /'
   fi
 
+  # targets/c6-watch/crates/ota-proto: the pure OTA protocol core the watch GUI flavors (c6, and the
+  # s3/c5 arms of the same workspace) verify updates with. #489 moved the HTTP/push `.manifest`
+  # verdict (signature BEFORE any field, fail-closed shape, newer-than-running, size vs slot, digest)
+  # out of the firmware crate, which this gate never builds, into this crate, so a regression in
+  # the signature check is a red HERE and not a note in a log on a board. Locked: the crate is a
+  # member of the c6-watch workspace and reads its Cargo.lock.
+  step "ota-proto host suite (cargo test, #489 manifest verdict)"
+  log="$GATE_TMP/gate-test-ota-proto.log"
+  if (cd "$ROOT/targets/c6-watch/crates/ota-proto" && cargo test --no-fail-fast "${JOBS[@]}" "${LOCKED[@]}") >"$log" 2>&1; then
+    passed=$(grep -Eo '[0-9]+ passed' "$log" | awk '{n+=$1} END {print n+0}')
+    if [ "$passed" -gt 0 ]; then ok "test ota-proto — $passed passed"; else bad "test ota-proto — exited 0 but ran NO tests"; fi
+  else
+    bad "test ota-proto"; tail -15 "$log" | sed 's/^/        /'
+  fi
+
   # #350: prove the matrix checker's arms can fail. Pure text, no cargo — see the file header
   # for why a green-only demonstration is not evidence.
   # #351: prove the byte-free source arm can fail. Pure text, no cargo.
