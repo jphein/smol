@@ -351,6 +351,99 @@ pub fn gate(build: u32, size: u32, running: u32, fresh_floor: u32, slot_size: u3
     Ok(())
 }
 
+
+// ---- #489: the HTTP/push `<image-url>.manifest` verdict ---------------------
+
+/// Why an HTTP-path `.manifest` body was refused. The body is what `ota_push.sh` writes:
+/// line 1 = M exactly as signed (`build|size|sha256hex`), line 2 = 128 hex chars of ed25519
+/// signature over M's bytes. Verified BEFORE any field of M is trusted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManifestReject {
+    NotUtf8,
+    Empty,
+    MissingSignature,
+    SignatureNotHex128,
+    SignatureNotHex,
+    BadSignature,
+    /// Signature held but M is not the fleet shape (field count, number, digest length, size cap),
+    /// or the body has lines after the signature.
+    Malformed,
+}
+
+impl ManifestReject {
+    /// The terminal-error string for the firmware's log. Every one keeps the `refused:` PREFIX:
+    /// `net_task` classifies terminal (never-retried) errors by `e.starts_with("refused:")`.
+    pub fn refusal(&self) -> &'static str {
+        match self {
+            ManifestReject::NotUtf8 => "refused: manifest not utf-8",
+            ManifestReject::Empty => "refused: manifest empty",
+            ManifestReject::MissingSignature => "refused: manifest missing signature",
+            ManifestReject::SignatureNotHex128 => "refused: manifest signature not 128 hex chars",
+            ManifestReject::SignatureNotHex => "refused: manifest signature not hex",
+            ManifestReject::BadSignature => "refused: manifest signature invalid",
+            ManifestReject::Malformed => "refused: manifest malformed",
+        }
+    }
+}
+
+impl Reject {
+    /// Same `refused:` prefix contract as [`ManifestReject::refusal`], for the HTTP gate.
+    pub fn refusal(&self) -> &'static str {
+        match self {
+            Reject::NotNewer => "refused: signed manifest build <= running build",
+            Reject::BelowFloor => "refused: signed manifest build <= anti-rollback floor",
+            Reject::BadSize => "refused: signed size empty or larger than ota slot",
+        }
+    }
+}
+
+/// Parse + verify an HTTP-path `.manifest` body against `pubkey`. Fail-closed, panic-free:
+/// the signature is checked over M's exact (trimmed-line) bytes BEFORE a single field is parsed,
+/// then M must be exactly `build|size|sha256hex` ([`Announce::from_signed`] refuses a 4th field,
+/// a non-u32 number, a digest that is not 64 hex chars, or M over [`SIGNED_MSG_MAX`]).
+pub fn parse_signed_manifest_body_with(pubkey: &[u8; 32], body: &[u8]) -> Result<Announce, ManifestReject> {
+    let text = core::str::from_utf8(body).map_err(|_| ManifestReject::NotUtf8)?;
+    let mut lines = text.lines();
+    let m = lines.next().ok_or(ManifestReject::Empty)?.trim();
+    if m.is_empty() {
+        return Err(ManifestReject::Empty);
+    }
+    let sig_hex = lines.next().ok_or(ManifestReject::MissingSignature)?.trim();
+    if sig_hex.len() != 128 {
+        return Err(ManifestReject::SignatureNotHex128);
+    }
+    let sig = parse_hex_n::<64>(sig_hex).ok_or(ManifestReject::SignatureNotHex)?;
+    if !verify_signature_with(pubkey, m.as_bytes(), &sig) {
+        return Err(ManifestReject::BadSignature);
+    }
+    // Only after the signature holds do the fields (or the rest of the body) mean anything.
+    if lines.any(|l| !l.trim().is_empty()) {
+        return Err(ManifestReject::Malformed);
+    }
+    Announce::from_signed(m.as_bytes(), &sig).ok_or(ManifestReject::Malformed)
+}
+
+/// [`parse_signed_manifest_body_with`] against the fleet root of trust, [`OTA_SIGNING_PUBKEY`].
+pub fn parse_signed_manifest_body(body: &[u8]) -> Result<Announce, ManifestReject> {
+    parse_signed_manifest_body_with(&OTA_SIGNING_PUBKEY, body)
+}
+
+/// The HTTP path's pre-flash gate over an already-VERIFIED manifest: `build > running` (against
+/// the SIGNED build, so a forged announce cannot ride a stale-but-genuine manifest) and
+/// `0 < size <= slot_size`. `running` / `slot_size` are wider than the wire's u32: a value that
+/// does not fit fails closed (a running build above u32::MAX reads as "not newer"; a slot above
+/// u32::MAX is clamped, which can only make the size check stricter).
+pub fn http_gate(a: &Announce, running: u64, slot_size: u64) -> Result<(), Reject> {
+    let running = u32::try_from(running).unwrap_or(u32::MAX);
+    let slot = u32::try_from(slot_size).unwrap_or(u32::MAX);
+    gate(a.build, a.size, running, 0, slot)
+}
+
+/// The streamed image digest must BE the signed one before the otadata flip.
+pub fn digest_matches(a: &Announce, digest: &[u8; 32]) -> bool {
+    a.sha256 == *digest
+}
+
 // ---- sha-256 integrity ----------------------------------------------------
 
 /// Streaming SHA-256 accumulator for the finalize integrity gate. Feed each flashed

@@ -1,0 +1,242 @@
+//! #489: the HTTP/push OTA path's `<image-url>.manifest` verdict, host-tested.
+//!
+//! The firmware (`src/net/ota_http.rs`) used to carry its own parser, which no host test could
+//! reach. These tests drive the pure verdict in `ota-proto` the way the watch does: a two-line
+//! body (M, then 128 hex chars of ed25519 signature over M's exact bytes), verified BEFORE any
+//! field of M is trusted. They sign with a THROWAWAY key (fixed seed) through the key-overridable
+//! entry point; the real private key is never needed and never appears in the repo.
+
+use ed25519_compact::{KeyPair, Seed};
+use ota_proto::*;
+
+fn kp(seed: u8) -> KeyPair {
+    KeyPair::from_seed(Seed::from_slice(&[seed; 32]).unwrap())
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+const SHA: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+/// The body `ota_push.sh` writes: `printf '%s\n%s\n' "$M" "$SIG"`.
+fn body_for(key: &KeyPair, m: &str) -> Vec<u8> {
+    let sig = key.sk.sign(m.as_bytes(), None);
+    format!("{m}\n{}\n", hex(sig.as_ref())).into_bytes()
+}
+
+fn good_m() -> String {
+    format!("1766000000|123456|{SHA}")
+}
+
+fn verdict(key: &KeyPair, body: &[u8]) -> Result<Announce, ManifestReject> {
+    parse_signed_manifest_body_with(key.pk.as_ref().try_into().unwrap(), body)
+}
+
+#[test]
+fn valid_manifest_is_accepted_and_fields_are_the_signed_ones() {
+    let k = kp(7);
+    let a = verdict(&k, &body_for(&k, &good_m())).expect("a validly signed manifest");
+    assert_eq!(a.build, 1_766_000_000);
+    assert_eq!(a.size, 123_456);
+    assert_eq!(hex(&a.sha256), SHA);
+    assert_eq!(a.signed_msg(), good_m().as_bytes());
+}
+
+#[test]
+fn crlf_and_missing_final_newline_are_tolerated_but_signature_still_binds_m() {
+    let k = kp(7);
+    let m = good_m();
+    let sig = hex(k.sk.sign(m.as_bytes(), None).as_ref());
+    assert!(verdict(&k, format!("{m}\r\n{sig}\r\n").as_bytes()).is_ok());
+    assert!(verdict(&k, format!("{m}\n{sig}").as_bytes()).is_ok());
+}
+
+#[test]
+fn a_signature_by_another_key_is_refused() {
+    let signer = kp(9);
+    let device = kp(7);
+    assert_eq!(verdict(&device, &body_for(&signer, &good_m())).unwrap_err(), ManifestReject::BadSignature);
+}
+
+#[test]
+fn tampering_with_any_signed_field_is_refused() {
+    let k = kp(7);
+    let sig = hex(k.sk.sign(good_m().as_bytes(), None).as_ref());
+    for evil in [
+        format!("1766000001|123456|{SHA}"),                                                        // build bumped
+        format!("1766000000|123457|{SHA}"),                                                        // size changed
+        format!("1766000000|123456|{}", SHA.replace("00", "01")),                                  // digest swapped
+    ] {
+        let body = format!("{evil}\n{sig}\n").into_bytes();
+        assert_eq!(verdict(&k, &body).unwrap_err(), ManifestReject::BadSignature, "{evil}");
+    }
+}
+
+#[test]
+fn a_flipped_signature_bit_is_refused() {
+    let k = kp(7);
+    let mut sig = k.sk.sign(good_m().as_bytes(), None).to_vec();
+    sig[10] ^= 1;
+    let body = format!("{}\n{}\n", good_m(), hex(&sig)).into_bytes();
+    assert_eq!(verdict(&k, &body).unwrap_err(), ManifestReject::BadSignature);
+}
+
+#[test]
+fn a_correctly_signed_fourth_field_is_refused() {
+    // The old firmware parser used `split('|')` and ignored extras. A signed M with a 4th field
+    // is not the fleet's manifest shape; fail closed rather than guess what the extra means.
+    let k = kp(7);
+    let m = format!("1766000000|123456|{SHA}|extra");
+    assert_eq!(verdict(&k, &body_for(&k, &m)).unwrap_err(), ManifestReject::Malformed);
+}
+
+#[test]
+fn signed_but_malformed_fields_are_refused() {
+    let k = kp(7);
+    for m in [
+        format!("abc|123456|{SHA}"),
+        format!("1766000000|x|{SHA}"),
+        format!("1766000000|123456|{}", &SHA[..62]),
+        format!("1766000000|123456|{}zz", &SHA[..62]),
+        "1766000000|123456".to_string(),
+        "1766000000".to_string(),
+        format!("99999999999|123456|{SHA}"), // build does not fit u32
+        format!("-5|123456|{SHA}"),
+    ] {
+        assert_eq!(verdict(&k, &body_for(&k, &m)).unwrap_err(), ManifestReject::Malformed, "{m}");
+    }
+}
+
+#[test]
+fn oversize_m_is_refused_before_it_can_matter() {
+    let k = kp(7);
+    let m = format!("1766000000|123456|{SHA}{}", "0".repeat(SIGNED_MSG_MAX));
+    let e = verdict(&k, &body_for(&k, &m)).unwrap_err();
+    assert!(matches!(e, ManifestReject::Malformed | ManifestReject::BadSignature), "{e:?}");
+}
+
+#[test]
+fn structural_garbage_is_refused_with_the_right_reason() {
+    let k = kp(7);
+    let sig = hex(k.sk.sign(good_m().as_bytes(), None).as_ref());
+    assert_eq!(verdict(&k, b"").unwrap_err(), ManifestReject::Empty);
+    assert_eq!(verdict(&k, b"\n").unwrap_err(), ManifestReject::Empty);
+    assert_eq!(verdict(&k, &[0xff, 0xfe, b'\n', b'a']).unwrap_err(), ManifestReject::NotUtf8);
+    assert_eq!(verdict(&k, format!("{}\n", good_m()).as_bytes()).unwrap_err(), ManifestReject::MissingSignature);
+    assert_eq!(verdict(&k, format!("{}\n{}\n", good_m(), &sig[..126]).as_bytes()).unwrap_err(), ManifestReject::SignatureNotHex128);
+    assert_eq!(verdict(&k, format!("{}\n{}00\n", good_m(), sig).as_bytes()).unwrap_err(), ManifestReject::SignatureNotHex128);
+    let nothex = format!("{}zz", &sig[..126]);
+    assert_eq!(verdict(&k, format!("{}\n{nothex}\n", good_m()).as_bytes()).unwrap_err(), ManifestReject::SignatureNotHex);
+}
+
+#[test]
+fn trailing_lines_after_the_signature_are_refused() {
+    let k = kp(7);
+    let mut b = body_for(&k, &good_m());
+    b.extend_from_slice(b"junk\n");
+    assert_eq!(verdict(&k, &b).unwrap_err(), ManifestReject::Malformed);
+}
+
+#[test]
+fn every_refusal_keeps_the_refused_prefix_net_task_classifies_on() {
+    for r in [
+        ManifestReject::NotUtf8,
+        ManifestReject::Empty,
+        ManifestReject::MissingSignature,
+        ManifestReject::SignatureNotHex128,
+        ManifestReject::SignatureNotHex,
+        ManifestReject::BadSignature,
+        ManifestReject::Malformed,
+    ] {
+        assert!(r.refusal().starts_with("refused:"), "{r:?}");
+    }
+    for r in [Reject::NotNewer, Reject::BelowFloor, Reject::BadSize] {
+        assert!(r.refusal().starts_with("refused:"), "{r:?}");
+    }
+}
+
+#[test]
+fn the_real_fleet_key_refuses_a_throwaway_signature() {
+    // The production entry point is wired to OTA_SIGNING_PUBKEY, not to whatever signed it.
+    let k = kp(7);
+    assert_eq!(parse_signed_manifest_body(&body_for(&k, &good_m())).unwrap_err(), ManifestReject::BadSignature);
+}
+
+#[test]
+fn http_gate_enforces_newer_build_and_slot_size() {
+    let k = kp(7);
+    let a = verdict(&k, &body_for(&k, &good_m())).unwrap();
+    // newer than running, fits the slot
+    assert_eq!(http_gate(&a, 1_765_999_999, 200_000), Ok(()));
+    // equal or older than running (a stale-but-genuine manifest replay)
+    assert_eq!(http_gate(&a, 1_766_000_000, 200_000), Err(Reject::NotNewer));
+    assert_eq!(http_gate(&a, 1_800_000_000, 200_000), Err(Reject::NotNewer));
+    // a running build too large for u32 must fail closed, not wrap to "older"
+    assert_eq!(http_gate(&a, u64::MAX, 200_000), Err(Reject::NotNewer));
+    // size larger than the slot
+    assert_eq!(http_gate(&a, 0, 123_455), Err(Reject::BadSize));
+    // size zero
+    let z = verdict(&k, &body_for(&k, &format!("1766000000|0|{SHA}"))).unwrap();
+    assert_eq!(http_gate(&z, 0, 200_000), Err(Reject::BadSize));
+}
+
+#[test]
+fn a_valid_signature_does_not_excuse_a_wrong_image_digest() {
+    let k = kp(7);
+    let image = b"pretend firmware image";
+    let m = format!("1766000000|{}|{}", image.len(), hex(&sha256(image)));
+    let a = verdict(&k, &body_for(&k, &m)).unwrap();
+    assert!(digest_matches(&a, &sha256(image)));
+    assert!(!digest_matches(&a, &sha256(b"pretend firmware imagE")));
+    assert!(!digest_matches(&a, &[0u8; 32]));
+}
+
+// ---- Oracle round 1 (sibling lane, 2026-12-26): mutants that survived, now killed ----------------
+
+#[test]
+fn a_signed_size_that_does_not_fit_u32_is_refused_not_truncated() {
+    // 2^32 + 123456 would read as 123456 under an `as u32` cast.
+    let k = kp(7);
+    let m = format!("1766000000|4295090752|{SHA}");
+    assert_eq!(verdict(&k, &body_for(&k, &m)).unwrap_err(), ManifestReject::Malformed);
+}
+
+#[test]
+fn http_gate_narrows_wide_values_without_wrapping() {
+    let k = kp(7);
+    let a = verdict(&k, &body_for(&k, &good_m())).unwrap();
+    // A running build of exactly 2^32 would be 0 under `as u32`, making any manifest "newer".
+    assert_eq!(http_gate(&a, 1u64 << 32, 200_000), Err(Reject::NotNewer));
+    assert_eq!(http_gate(&a, (1u64 << 32) + 5, 200_000), Err(Reject::NotNewer));
+    // A slot of exactly 2^32 would be 0 under `as u32`, refusing everything; it must clamp, not wrap.
+    assert_eq!(http_gate(&a, 0, 1u64 << 32), Ok(()));
+    assert_eq!(http_gate(&a, 0, (1u64 << 32) + 1), Ok(()));
+}
+
+#[test]
+fn the_digest_comparison_covers_every_byte() {
+    let k = kp(7);
+    let a = verdict(&k, &body_for(&k, &good_m())).unwrap();
+    for i in 0..32 {
+        let mut d = a.sha256;
+        d[i] ^= 1;
+        assert!(!digest_matches(&a, &d), "byte {i} ignored");
+    }
+    assert!(digest_matches(&a, &a.sha256));
+}
+
+#[test]
+fn the_signature_is_checked_before_anything_else_in_the_body() {
+    // A bad signature over a malformed M, or with trailing lines, must report BadSignature: that
+    // pins verify-before-parse. A parser that looked at the fields (or the trailing lines) first
+    // would report Malformed.
+    let signer = kp(9);
+    let device = kp(7);
+    for m in [format!("1766000000|123456|{SHA}|extra"), format!("abc|1|{SHA}"), "x".to_string()] {
+        assert_eq!(verdict(&device, &body_for(&signer, &m)).unwrap_err(), ManifestReject::BadSignature, "{m}");
+    }
+    let mut b = body_for(&signer, &good_m());
+    b.extend_from_slice(b"trailing junk\n");
+    assert_eq!(verdict(&device, &b).unwrap_err(), ManifestReject::BadSignature);
+}
