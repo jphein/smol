@@ -191,3 +191,52 @@ fn a_valid_signature_does_not_excuse_a_wrong_image_digest() {
     assert!(!digest_matches(&a, &sha256(b"pretend firmware imagE")));
     assert!(!digest_matches(&a, &[0u8; 32]));
 }
+
+// ---- Oracle round 1 (sibling lane, 2026-12-26): mutants that survived, now killed ----------------
+
+#[test]
+fn a_signed_size_that_does_not_fit_u32_is_refused_not_truncated() {
+    // 2^32 + 123456 would read as 123456 under an `as u32` cast.
+    let k = kp(7);
+    let m = format!("1766000000|4295090752|{SHA}");
+    assert_eq!(verdict(&k, &body_for(&k, &m)).unwrap_err(), ManifestReject::Malformed);
+}
+
+#[test]
+fn http_gate_narrows_wide_values_without_wrapping() {
+    let k = kp(7);
+    let a = verdict(&k, &body_for(&k, &good_m())).unwrap();
+    // A running build of exactly 2^32 would be 0 under `as u32`, making any manifest "newer".
+    assert_eq!(http_gate(&a, 1u64 << 32, 200_000), Err(Reject::NotNewer));
+    assert_eq!(http_gate(&a, (1u64 << 32) + 5, 200_000), Err(Reject::NotNewer));
+    // A slot of exactly 2^32 would be 0 under `as u32`, refusing everything; it must clamp, not wrap.
+    assert_eq!(http_gate(&a, 0, 1u64 << 32), Ok(()));
+    assert_eq!(http_gate(&a, 0, (1u64 << 32) + 1), Ok(()));
+}
+
+#[test]
+fn the_digest_comparison_covers_every_byte() {
+    let k = kp(7);
+    let a = verdict(&k, &body_for(&k, &good_m())).unwrap();
+    for i in 0..32 {
+        let mut d = a.sha256;
+        d[i] ^= 1;
+        assert!(!digest_matches(&a, &d), "byte {i} ignored");
+    }
+    assert!(digest_matches(&a, &a.sha256));
+}
+
+#[test]
+fn the_signature_is_checked_before_anything_else_in_the_body() {
+    // A bad signature over a malformed M, or with trailing lines, must report BadSignature: that
+    // pins verify-before-parse. A parser that looked at the fields (or the trailing lines) first
+    // would report Malformed.
+    let signer = kp(9);
+    let device = kp(7);
+    for m in [format!("1766000000|123456|{SHA}|extra"), format!("abc|1|{SHA}"), "x".to_string()] {
+        assert_eq!(verdict(&device, &body_for(&signer, &m)).unwrap_err(), ManifestReject::BadSignature, "{m}");
+    }
+    let mut b = body_for(&signer, &good_m());
+    b.extend_from_slice(b"trailing junk\n");
+    assert_eq!(verdict(&device, &b).unwrap_err(), ManifestReject::BadSignature);
+}
