@@ -91,6 +91,48 @@ pub fn crown_may_self_install(
     leaf_veto_expired(fetch_retries) || (!leaf_ota_pending && !leaf_installs_outstanding)
 }
 
+/// Trusted flushes since a leaf install was last seen before a held `leaf_ota_pending` is
+/// released (#329 B3). The same 3 as the other OTA budgets.
+pub const LATCH_RELEASE_FLUSHES: u8 = 3;
+
+/// What one gateway flush saw. Named fields, so a caller cannot swap two bools unnoticed.
+#[derive(Clone, Copy)]
+pub struct FlushView {
+    /// A retained leaf install was seen.
+    pub install_seen: bool,
+    /// The broker accepted the connection.
+    pub connected: bool,
+    /// Something retained came down (`MeshElect::downstream_seen`).
+    pub received: bool,
+}
+
+/// #329 B3: `leaf_ota_pending` and its quiet-flush count after one gateway flush.
+///
+/// The latch is otherwise cleared by a terminal relay outcome or by a version flip seen while the
+/// order is still retained. Two paths end with neither, and held the crown's own update until a
+/// reboot:
+/// * a terminal outcome clears the latch, but the next flush still drains the order before it
+///   publishes the retained clear, and seeing it sets the latch again;
+/// * a relay reached its leaf without a terminal outcome, and the order was then removed some other
+///   way (by hand, or by another crown).
+///
+/// Seeing an order sets the latch and restarts the count, so an unresolved leaf keeps its protection
+/// for as long as its order exists. A flush counts only if it connected AND received something: a
+/// crown whose downstream is dead sees no orders either, and that is not evidence that there are
+/// none. Such a flush neither counts nor resets.
+#[inline]
+pub fn latch_after_flush(pending: bool, quiet: u8, flush: FlushView) -> (bool, u8) {
+    if flush.install_seen {
+        return (true, 0);
+    }
+    let trusted = flush.connected && flush.received;
+    if !pending || !trusted {
+        return (pending, quiet);
+    }
+    let quiet = quiet.saturating_add(1);
+    if quiet >= LATCH_RELEASE_FLUSHES { (false, 0) } else { (true, quiet) }
+}
+
 // No `#[cfg(test)] mod tests` here, deliberately. This module is `espnow`-gated, so it is not in
 // the `hostsim` lib and `cargo test` never compiles it — an in-file test suite would be a suite
 // nothing runs, which is the exact shape #367's verifier-wiring gate exists to catch. The
