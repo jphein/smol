@@ -11,6 +11,10 @@ in a fresh clone checked out at the PR head:
 
 1. `SMOL_GATE_SLOW=1 tools/gate.sh` runs host, fw and excl, plus the OTA-verify suite (#533,
    about 400 s), which a plain `gate.sh` skips.
+   A heavy job holds its slot for one hour at most, and a loaded host can need longer. Then run the
+   arms as separate jobs at the same head: `SMOL_GATE_SLOW=1 tools/gate.sh host`, `tools/gate.sh fw`
+   and `tools/gate.sh excl`, with a clone of its own for each job that runs at the same time.
+   Together they are what `all` runs, and all three must be green.
 2. `. ~/export-esp.sh && tools/gate.sh hand` compiles every `[hand_build]` row (the S3 gateway
    and station) with the pinned Xtensa fork. `tools/build_hand.sh` refuses any other `esp` release
    (`XTENSA_PIN`).
