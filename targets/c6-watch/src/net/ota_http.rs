@@ -108,7 +108,8 @@ const ESP_IMAGE_MAGIC: u8 = 0xE9;
 
 /// #610: the target id a signed manifest may carry as its 4th field. One per board feature, named
 /// after the target; a build with no arm here does not compile. A manifest for another board is
-/// refused. Keep ids at 9 characters or fewer, or the widest M no longer fits `SIGNED_MSG_MAX`.
+/// refused. The ids are `name` in `targets/*/target.toml`; `tools/check_ota_targets.py` holds the two
+/// together, and holds an id to the 9 characters the widest M leaves in `SIGNED_MSG_MAX`.
 #[cfg(feature = "board-waveshare-c6")]
 const OTA_TARGET: &str = "c6-watch";
 #[cfg(feature = "board-cyd-c5")]
