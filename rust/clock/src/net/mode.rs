@@ -2428,6 +2428,9 @@ pub struct RadioManager {
     /// self-OTA (`do_install`) so a relay is never interrupted by the gateway rebooting into a
     /// fresh build mid-session (and the two OTAs never collide/thrash the fleet).
     leaf_ota_pending: bool,
+    /// #329 B3: consecutive trusted flushes that saw no leaf install while `leaf_ota_pending` was
+    /// set. `otagate::latch_after_flush` releases the latch when it reaches its limit.
+    leaf_ota_quiet: u8,
     /// #3 (self-OTA-first, multi-leaf gap): true while ANY leaf still holds a retained OTA install,
     /// as observed by the last TRUSTED gateway flush. Distinct from the per-session
     /// `leaf_ota_pending` (which a terminal `record_leaf_ota` clears the instant ONE leaf resolves):
@@ -2896,6 +2899,7 @@ impl RadioManager {
             self_ota_fail_streak: 0,
             self_ota_fail_build: 0,
             leaf_ota_pending: false,
+            leaf_ota_quiet: 0,
             leaf_installs_outstanding: false,
             pending_serve: None,
             highest_arb_term: 0,
@@ -6781,9 +6785,15 @@ impl RadioManager {
         // in the window between seeing its own install and the leaf arming → self-OTA first,
         // inverting the demo order + rebooting the gateway early. Cleared on the terminal
         // `record_leaf_ota` (retained install goes away → not seen next flush).
-        if leaf_install_seen {
-            self.leaf_ota_pending = true;
-        }
+        // #329 B3: the same step releases a latch whose order is gone, after a few flushes that
+        // connected and received something. Nothing else would: with no order there is no relay
+        // outcome and no flip to see. A relay runs inline between flushes, so none is in flight here.
+        (self.leaf_ota_pending, self.leaf_ota_quiet) = crate::net::otagate::latch_after_flush(
+            self.leaf_ota_pending,
+            self.leaf_ota_quiet,
+            leaf_install_seen,
+            ok && elect.downstream_seen,
+        );
         // #329 B1: BOUND that latch — a leaf CONFIRMED at the staged build (the #111 version-flip
         // sweep) releases the crown's own self-install. The safety argument lives at the sweep
         // (wifi.rs, `leaf_flip_confirmed`): a mid-OTA leaf still reports its OLD build, so the

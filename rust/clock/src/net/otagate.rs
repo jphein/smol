@@ -91,6 +91,33 @@ pub fn crown_may_self_install(
     leaf_veto_expired(fetch_retries) || (!leaf_ota_pending && !leaf_installs_outstanding)
 }
 
+/// Consecutive trusted flushes that see no leaf install before a held `leaf_ota_pending` is
+/// released (#329 B3). The same 3 as the other OTA budgets.
+pub const LATCH_RELEASE_FLUSHES: u8 = 3;
+
+/// #329 B3: `leaf_ota_pending` and its quiet-flush count after one gateway flush.
+///
+/// The latch is otherwise cleared by a terminal relay outcome or by a version flip seen while the
+/// order is still retained. A relay that reached its leaf without a terminal outcome, whose order
+/// is then removed some other way (by hand, or by another crown), hits neither: the latch held the
+/// crown's own update until a reboot.
+///
+/// * `install_seen`: the flush saw a retained leaf install. The latch is set and the count restarts,
+///   so an unresolved leaf keeps its protection for as long as its order exists.
+/// * `trusted`: the flush connected AND received something. A crown whose downstream is dead sees no
+///   orders either, and that is not evidence that there are none.
+#[inline]
+pub fn latch_after_flush(pending: bool, quiet: u8, install_seen: bool, trusted: bool) -> (bool, u8) {
+    if install_seen {
+        return (true, 0);
+    }
+    if !pending || !trusted {
+        return (pending, quiet);
+    }
+    let quiet = quiet.saturating_add(1);
+    if quiet >= LATCH_RELEASE_FLUSHES { (false, 0) } else { (true, quiet) }
+}
+
 // No `#[cfg(test)] mod tests` here, deliberately. This module is `espnow`-gated, so it is not in
 // the `hostsim` lib and `cargo test` never compiles it — an in-file test suite would be a suite
 // nothing runs, which is the exact shape #367's verifier-wiring gate exists to catch. The
