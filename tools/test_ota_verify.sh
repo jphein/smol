@@ -303,7 +303,10 @@ verdict_is FAIL; rc_is 1
 has  "a stall with NO retry signal is a death" "NO retry signal inside the"
 has  "and names the grace it measured against" "grace (last retry signal: NONE seen this run;"
 has  "and says it was not terminal to the run" "NOT terminal to this run"
-run stall_with_retry_not_death 8 907 8
+# Grace 30, not the suite default 2 (#613): this fixture's retries are 2 s apart, so with grace=2 any
+# replay or poll lag made a live retry look stale, and a loaded host read DEATH-POINT 10 runs in 10.
+# The case asserts that a retry IS seen, so a wide grace costs it nothing; the narrow half is below.
+OTA_VERIFY_RETRY_GRACE=30 run stall_with_retry_not_death 8 907 8
 verdict_is UNPROVEN; rc_is 1
 hasnt "a retrying transfer is NOT a death-point" "] DEATH-POINT  offset frozen"
 has   "prefers the board's own signal"           "the board has NOT given up"

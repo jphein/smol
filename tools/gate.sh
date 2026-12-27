@@ -443,8 +443,8 @@ if [ "$run_fw" = 1 ]; then
   # #382: and now the sabotage harness actually RUNS. It has existed since #306 and this gate
   # only ever MENTIONED it — the comment above said "proves each arm can fail" while nothing
   # executed it, which is the precise distinction the merge-guard step below calls "the difference
-  # between 'the guard HAS a self-test' and 'the self-test RUNS'". 18 arms, mktemp copies only,
-  # no network, ~2 s.
+  # between 'the guard HAS a self-test' and 'the self-test RUNS'". 21 arms, mktemp copies only (the #531
+  # trend arms use a throwaway repo there), no network, ~2 s.
   #
   # It is wired here rather than in a sweep because this gate's own DIAG check was just extended
   # (the DERIVED read-out), and an unrun harness would have made those new arms decorative — a
@@ -502,6 +502,17 @@ if [ "$run_fw" = 1 ]; then
     printf '%s\n' "$out"; ok "elect send path"
   else
     printf '%s\n' "$out"; bad "elect send path"
+  fi
+
+  # #322: `object_id` never pinned an MQTT-discovered entity's id (measured on HA 2026.12.3), so every
+  # discovery config that carries a device block pins with `default_entity_id` instead. The JSON is
+  # built inline in async fns, so this reads the comment-stripped source; the test below proves each
+  # arm can fail.
+  step "discovery configs pin their entity_id with default_entity_id (#322)"
+  if out=$("$ROOT/tools/check_discovery_entity_id.py" "$ROOT" 2>&1); then
+    printf '%s\n' "$out"; ok "discovery entity ids"
+  else
+    printf '%s\n' "$out"; bad "discovery entity ids"
   fi
 
   # #350: cheap and before any compile, because everything below DERIVES from this manifest —
@@ -975,6 +986,21 @@ if [ "$run_host" = 1 ]; then
     bad "test sdprov-proto"; tail -15 "$log" | sed 's/^/        /'
   fi
 
+  # targets/c6-watch/crates/ota-proto: the pure OTA protocol core the watch GUI flavors (c6, and the
+  # s3/c5 arms of the same workspace) verify updates with. #489 moved the HTTP/push `.manifest`
+  # verdict (signature BEFORE any field, fail-closed shape, newer-than-running, size vs slot, digest)
+  # out of the firmware crate, which this gate never builds, into this crate, so a regression in
+  # the signature check is a red HERE and not a note in a log on a board. Locked: the crate is a
+  # member of the c6-watch workspace and reads its Cargo.lock.
+  step "ota-proto host suite (cargo test, #489 manifest verdict)"
+  log="$GATE_TMP/gate-test-ota-proto.log"
+  if (cd "$ROOT/targets/c6-watch/crates/ota-proto" && cargo test --no-fail-fast "${JOBS[@]}" "${LOCKED[@]}") >"$log" 2>&1; then
+    passed=$(grep -Eo '[0-9]+ passed' "$log" | awk '{n+=$1} END {print n+0}')
+    if [ "$passed" -gt 0 ]; then ok "test ota-proto — $passed passed"; else bad "test ota-proto — exited 0 but ran NO tests"; fi
+  else
+    bad "test ota-proto"; tail -15 "$log" | sed 's/^/        /'
+  fi
+
   # #350: prove the matrix checker's arms can fail. Pure text, no cargo — see the file header
   # for why a green-only demonstration is not evidence.
   # #351: prove the byte-free source arm can fail. Pure text, no cargo.
@@ -1206,6 +1232,13 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | tail -2; ok "test_check_elect_send_path"
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_elect_send_path"
+  fi
+
+  step "discovery entity-id checker regression suite (#322)"
+  if out=$("$ROOT/tools/test_check_discovery_entity_id.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -2; ok "test_check_discovery_entity_id"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_discovery_entity_id"
   fi
 
   # #438/#335: the paint-warrant arm guards an INSTRUMENT rather than the firmware, which makes its

@@ -77,7 +77,7 @@ for case_file in "$CASES"/*.toml; do
   if [ -n "$want_bad" ]; then
     if [ "$rc" != 2 ]; then
       oops "$name: expected exit 2 (malformed), got $rc"
-    elif ! printf '%s' "$out" | grep -qF -- "$want_bad"; then
+    elif ! grep <<<"$out" -qF -- "$want_bad"; then
       oops "$name: exit 2 but not for '$want_bad' — got: $(printf '%s' "$out" | head -1)"
     else
       note "$name — malformed, correctly refused"
@@ -88,7 +88,7 @@ for case_file in "$CASES"/*.toml; do
     # missing test. Insist on exit 1.
     if [ "$rc" != 1 ]; then
       oops "$name: expected exit 1 (check failed), got $rc — fixture may be malformed"
-    elif ! printf '%s' "$out" | grep -qF -- "$want_fail"; then
+    elif ! grep <<<"$out" -qF -- "$want_fail"; then
       oops "$name: failed, but not with '$want_fail' — got: $(printf '%s' "$out" | tail -2 | head -1)"
     else
       note "$name — caught: $want_fail"

@@ -71,7 +71,7 @@ PY
 # `checker | grep -q PHANTOM` reports failure at the moment it succeeds. Cost one confused debug
 # cycle; same family as the `grep -q`-under-pipefail hazard this repo already has a rule about.
 out="$(python3 "$ROOT/tools/check_verifier_wiring.py" 2>&1 || true)"
-if printf '%s' "$out" | grep -q "mesh_elect_verify.*PHANTOM"; then
+if grep <<<"$out" -q "mesh_elect_verify.*PHANTOM"; then
     ok "verifier_wiring: block-commented \`mod\` no longer counts as wired (false GREEN closed)"
 else
     bad "verifier_wiring: still treats a commented-out mod as wired"
@@ -80,7 +80,7 @@ restore
 
 # ── 3. check_verifier_wiring — the real decl must still count ─────────────────────────────────
 out="$(python3 "$ROOT/tools/check_verifier_wiring.py" 2>&1 || true)"
-if printf '%s' "$out" | grep -q "mesh_elect_verify.*SOUND"; then
+if grep <<<"$out" -q "mesh_elect_verify.*SOUND"; then
     ok "verifier_wiring: the REAL decl still counts (not over-stripped)"
 else
     bad "verifier_wiring: over-stripped — a live module now reads as phantom"
@@ -130,7 +130,7 @@ restore
 
 # ── 7. check_diag_budget — declarations live in comments and must still be read ───────────────
 out="$(python3 "$ROOT/tools/check_diag_budget.py" "$MODE" 2>&1 || true)"
-if printf '%s' "$out" | grep -q "budget="; then
+if grep <<<"$out" -q "budget="; then
     ok "diag_budget: still reads DIAG-WIDTHS/DIAG-TAIL from comments (not over-stripped)"
 else
     bad "diag_budget: lost its declarations — over-stripped"
