@@ -1060,7 +1060,7 @@ use core::fmt::Write as _;
 /// sequentially so only one need fit at a time — with headroom for future fields.
 #[cfg(feature = "wifi")]
 struct MqttScratch {
-    // Stays 320: it backs 11 short scratch instances (topics ≤64 B, #33 djson 214 B,
+    // Stays 320: it backs 11 short scratch instances (topics ≤64 B, #33 djson ≤288 B worst case after #322's +15,
     // sjson 96 B, MC 20 B…) that all fit. Bumping it to 512 would have grown EVERY
     // one of those stack locals in mqtt_session — argus/team-lead's F1-must-not-undo-F2
     // warning. The ONLY payload that exceeded 320 is the #12 discovery JSON (373 B);
@@ -1270,7 +1270,7 @@ const fn discovery_topic_max() -> usize {
 /// longest `extra`). Each term is a maximum implied by a type or by the longest member of a fixed
 /// set, so this is a bound — it cannot be flattered by a node having a short name.
 ///
-///   215  format-string literal (device extras parameterised out)
+///   230  format-string literal (device extras parameterised out; +15 in #322: `object_id` -> `default_entity_id` + `sensor.`)
 ///    14  `field` ⨯2 ("voltage")            7  `name` ("Voltage")
 ///    90  longest `value_template`          51  longest `extra`
 ///    15  `id` ⨯5 at u8 max width (3)       17  longest adjective (9) + longest noun (8)
@@ -1281,7 +1281,7 @@ const fn discovery_topic_max() -> usize {
 /// board that is silently invisible in HA. Do NOT raise `pkt` to make room without re-deriving
 /// this AND the `mqtt_session` stack frame it was sized against.
 #[cfg(feature = "wifi")]
-const DISCOVERY_CFG_MAX: usize = 215 + 14 + 7 + 90 + 51 + 15 + 17 + 5 + 8;
+const DISCOVERY_CFG_MAX: usize = 230 + 14 + 7 + 90 + 51 + 15 + 17 + 5 + 8;
 
 /// Same bound for the telemetry-family config that carries the device extras (`status`:
 /// shortest template, no `extra` — which is why it was chosen to carry them). The extras term
@@ -1289,22 +1289,22 @@ const DISCOVERY_CFG_MAX: usize = 215 + 14 + 7 + 90 + 51 + 15 + 17 + 5 + 8;
 /// sample. NOTE the extras ride TWO configs since #325: this one and the gateway's own
 /// `uplink` config, bounded separately by [`DISCOVERY_CFG_MAX_UPLINK`]. If you add a third
 /// carrier, give it its own bound — a config without an assert is invisible-when-over.
-///   215 literal + 12 field⨯2 + 6 name + 73 template + 0 extra + extras-max + 15 id⨯5 + 17 name + 5 build + 8 forge
+///   230 literal + 12 field⨯2 + 6 name + 73 template + 0 extra + extras-max + 15 id⨯5 + 17 name + 5 build + 8 forge
 #[cfg(feature = "wifi")]
 const DISCOVERY_CFG_MAX_WITH_EXTRAS: usize =
-    215 + 12 + 6 + 73 + DEVICE_EXTRAS_MAX + 15 + 17 + 5 + 8;
+    230 + 12 + 6 + 73 + DEVICE_EXTRAS_MAX + 15 + 17 + 5 + 8;
 
 /// #325: worst case of the gateway's own `uplink` discovery config — the SECOND carrier of
 /// the device extras. Same term style as the bounds above; each term is a type- or
 /// fixed-set-maximum, so this is a bound, not a sample. Independently derived twice
-/// (measured 372 B for the longest C3 variant; the terms below sum to the same 372).
-///   269 format-string literal (extras parameterised out)
+/// (measured 372 B for the longest C3 variant BEFORE #322, which added 15 B to the literal: 387 B now; the terms below sum to the same 387).
+///   284 format-string literal (extras parameterised out; +15 in #322, see DISCOVERY_CFG_MAX)
 ///    15 `id` ⨯5 at u8 max width (3)     17 longest adjective (9) + longest noun (8)
 ///   extras-max ([`DEVICE_EXTRAS_MAX`])   5 build number (5 digits) + 8 longest FORGE noun
 /// ⚠️ If you lengthen the uplink format string or a corpus word, update the literal term —
 /// the assert below is what turns "silently never created in HA" into a build break.
 #[cfg(feature = "wifi")]
-const DISCOVERY_CFG_MAX_UPLINK: usize = 269 + 15 + 17 + DEVICE_EXTRAS_MAX + 5 + 8;
+const DISCOVERY_CFG_MAX_UPLINK: usize = 284 + 15 + 17 + DEVICE_EXTRAS_MAX + 5 + 8;
 
 #[cfg(feature = "wifi")]
 const _: () = assert!(
@@ -1398,7 +1398,11 @@ const _: () = assert!(
 /// not by `object_id` — visible fleet-wide, where only id8 is clean and every other node carries an
 /// old bare-noun device name (`smol_5_aegis_temp`, `smol_51_sigil_temp`, `smol_122_crown_temp`,
 /// `smol_236_herald_temp`, `smol_50_ember_temp`). See the call site for the measurement that settled
-/// it, and note the corollary: the telemetry family still has this bug for any NEW id.
+/// it. **#322 fixed the telemetry, uplink and Update configs (the ones that DO carry a device
+/// block) by pinning with `default_entity_id`**, which HA honours: measured on HA 2026.12.3,
+/// `has_entity_name` + `default_entity_id` + device gives `sensor.smol_254_temp_b`, and the `update`
+/// component the same. `tools/check_discovery_entity_id.py` holds that in the gate. Rows already in
+/// HA's registry keep whatever id they have; this only changes what a NEW id gets.
 ///
 /// **No `entity_category`** either — it belongs on diagnostics, but it is one more field whose effect
 /// on entity_id derivation nobody here has measured, and the cost of being wrong is a renamed entity.
@@ -3130,7 +3134,7 @@ async fn mqtt_session(
         // `telemetry/config`. The old single config (name "smol <id>" + no
         // has_entity_name) made HA concatenate the device name → the doubled
         // `sensor.smol_<id>_dominion_smol_<id>`. Each typed config carries
-        // has_entity_name + a terse name + an explicit object_id (kills the doubling)
+        // has_entity_name + a terse name + an explicit default_entity_id (#322: `object_id` never pinned the id; this does)
         // + the SAME device block (grouped under the one device) + a value_template
         // that extracts one field from the UNCHANGED space-positional telemetry line
         // (`<tempInt>F <volt.1f>V <status…>`) — CONFIG-ONLY, no payload change.
@@ -3203,7 +3207,7 @@ async fn mqtt_session(
                 // every entity under one device card with the running sigil version shown.
                 // sw_version = "v<build#> <forge-noun>" — e.g. build 345 → "v345 Furnace"
                 // (`FORGE.nouns[n % 20]`, NOT the `>>8` formula). None of these are secret.
-                "{{\"unique_id\":\"smol{}_{}\",\"object_id\":\"smol_{}_{}\",\"has_entity_name\":true,\"name\":\"{}\",\"state_topic\":\"smol/{}/telemetry\",\"value_template\":\"{}\"{},\"expire_after\":300,\"device\":{{\"identifiers\":[\"smol{}\"],\"name\":\"smol {} {} {}\"{},\"sw_version\":\"v{} {}\"}}}}",
+                "{{\"unique_id\":\"smol{}_{}\",\"default_entity_id\":\"sensor.smol_{}_{}\",\"has_entity_name\":true,\"name\":\"{}\",\"state_topic\":\"smol/{}/telemetry\",\"value_template\":\"{}\"{},\"expire_after\":300,\"device\":{{\"identifiers\":[\"smol{}\"],\"name\":\"smol {} {} {}\"{},\"sw_version\":\"v{} {}\"}}}}",
                 id, field, id, field, name, id, tmpl, extra, id, id, adj, noun, dev_extra, env!("BUILD_NUMBER"), crate::net::names::version_name().1
             );
             if let Some(n) = crate::net::mqtt::encode_publish(&mut pkt, dtopic.as_bytes(), json.as_bytes(), true) {
@@ -3237,9 +3241,9 @@ async fn mqtt_session(
         json.clear();
         let _ = write!(
             json,
-            // Mirror the telemetry discovery pattern EXACTLY (terse name + object_id, NO
+            // Mirror the telemetry discovery pattern EXACTLY (terse name + default_entity_id, NO
             // entity_category) so HA derives the clean entity_id `sensor.smol_<id>_uplink`
-            // from object_id instead of the device-name-concatenated form. unique_id bumped
+            // from default_entity_id instead of the device-name-concatenated form. unique_id bumped
             // (_uplk) to force HA to re-derive the entity_id for the corrected config.
             // #325: model/manufacturer via device_extras(), NOT inline — this config is
             // self-only (the uplink sensor is the gateway's own), it is RETAINED, and it is
@@ -3247,7 +3251,7 @@ async fn mqtt_session(
             // here deterministically WINS HA's device-block merge and overwrites the correct
             // per-variant label the status config just published. Worst-case size with the
             // longest extras variant measured 372 B vs the 448 B DISCOVERY_BUDGET.
-            "{{\"unique_id\":\"smol{}_uplk\",\"object_id\":\"smol_{}_uplink\",\"has_entity_name\":true,\"name\":\"Uplink\",\"state_topic\":\"smol/{}/uplink\",\"unit_of_measurement\":\"dBm\",\"device_class\":\"signal_strength\",\"expire_after\":120,\"device\":{{\"identifiers\":[\"smol{}\"],\"name\":\"smol {} {} {}\"{},\"sw_version\":\"v{} {}\"}}}}",
+            "{{\"unique_id\":\"smol{}_uplk\",\"default_entity_id\":\"sensor.smol_{}_uplink\",\"has_entity_name\":true,\"name\":\"Uplink\",\"state_topic\":\"smol/{}/uplink\",\"unit_of_measurement\":\"dBm\",\"device_class\":\"signal_strength\",\"expire_after\":120,\"device\":{{\"identifiers\":[\"smol{}\"],\"name\":\"smol {} {} {}\"{},\"sw_version\":\"v{} {}\"}}}}",
             node_id, node_id, node_id, node_id, node_id, uadj, unoun, device_extras(), env!("BUILD_NUMBER"), crate::net::names::version_name().1
         );
         if let Some(n) =
@@ -4992,7 +4996,7 @@ async fn mqtt_session(
             // to cmd_t RETAINED, so the node catches it on its next ~2 s burst (the fw acts ONLY on a
             // retained install; a non-retained one is missed between bursts). Unifies Install into the
             // native Update tile and lets the HA-side retained install buttons retire.
-            "{{\"~\":\"smol/{}/ota\",\"stat_t\":\"~/state\",\"cmd_t\":\"~/install\",\"pl_inst\":\"INSTALL\",\"retain\":true,\"dev_cla\":\"firmware\",\"name\":\"Update\",\"has_entity_name\":true,\"uniq_id\":\"smol{}_update\",\"object_id\":\"smol_{}_update\",\"dev\":{{\"ids\":[\"smol{}\"]}}}}",
+            "{{\"~\":\"smol/{}/ota\",\"stat_t\":\"~/state\",\"cmd_t\":\"~/install\",\"pl_inst\":\"INSTALL\",\"retain\":true,\"dev_cla\":\"firmware\",\"name\":\"Update\",\"has_entity_name\":true,\"uniq_id\":\"smol{}_update\",\"default_entity_id\":\"update.smol_{}_update\",\"dev\":{{\"ids\":[\"smol{}\"]}}}}",
             node_id, node_id, node_id, node_id
         );
         if let Some(n) = crate::net::mqtt::encode_publish(&mut pkt, dtopic.as_bytes(), djson.as_bytes(), true) {
@@ -5134,7 +5138,7 @@ async fn mqtt_session(
                 // #39: `retain:true` (see the gateway's own Update above) — HA publishes the leaf's
                 // install retained → the gateway wildcard-subs it + relays (§B3), so the native tile
                 // Install works for relayed leaves too, not just the retained HA-side buttons.
-                "{{\"~\":\"smol/{}/ota\",\"stat_t\":\"~/state\",\"cmd_t\":\"~/install\",\"pl_inst\":\"INSTALL\",\"retain\":true,\"dev_cla\":\"firmware\",\"name\":\"Update\",\"has_entity_name\":true,\"uniq_id\":\"smol{}_update\",\"object_id\":\"smol_{}_update\",\"dev\":{{\"ids\":[\"smol{}\"],\"name\":\"smol {} {} {}\"}}}}",
+                "{{\"~\":\"smol/{}/ota\",\"stat_t\":\"~/state\",\"cmd_t\":\"~/install\",\"pl_inst\":\"INSTALL\",\"retain\":true,\"dev_cla\":\"firmware\",\"name\":\"Update\",\"has_entity_name\":true,\"uniq_id\":\"smol{}_update\",\"default_entity_id\":\"update.smol_{}_update\",\"dev\":{{\"ids\":[\"smol{}\"],\"name\":\"smol {} {} {}\"}}}}",
                 lid, lid, lid, lid, lid, adj, noun
             );
             if let Some(n) = crate::net::mqtt::encode_publish(&mut pkt, dtopic.as_bytes(), djson.as_bytes(), true) {

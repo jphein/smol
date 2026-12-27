@@ -504,6 +504,17 @@ if [ "$run_fw" = 1 ]; then
     printf '%s\n' "$out"; bad "elect send path"
   fi
 
+  # #322: `object_id` never pinned an MQTT-discovered entity's id (measured on HA 2026.12.3), so every
+  # discovery config that carries a device block pins with `default_entity_id` instead. The JSON is
+  # built inline in async fns, so this reads the comment-stripped source; the test below proves each
+  # arm can fail.
+  step "discovery configs pin their entity_id with default_entity_id (#322)"
+  if out=$("$ROOT/tools/check_discovery_entity_id.py" "$ROOT" 2>&1); then
+    printf '%s\n' "$out"; ok "discovery entity ids"
+  else
+    printf '%s\n' "$out"; bad "discovery entity ids"
+  fi
+
   # #350: cheap and before any compile, because everything below DERIVES from this manifest —
   # a gate that builds the wrong tier list confidently is worse than one that refuses to start.
   # The arms: the canonical tier matches REPRO_FLEET_FEATURES (the packaging path's own
@@ -1221,6 +1232,13 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | tail -2; ok "test_check_elect_send_path"
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_elect_send_path"
+  fi
+
+  step "discovery entity-id checker regression suite (#322)"
+  if out=$("$ROOT/tools/test_check_discovery_entity_id.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -2; ok "test_check_discovery_entity_id"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_discovery_entity_id"
   fi
 
   # #438/#335: the paint-warrant arm guards an INSTRUMENT rather than the firmware, which makes its

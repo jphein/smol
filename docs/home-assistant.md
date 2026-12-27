@@ -39,7 +39,7 @@ On each burst the gateway publishes retained **MQTT-discovery** configs, so each
 appears in HA as a native `sensor.smol_<id>_*` entity with **zero HA-side YAML**. Leaf
 telemetry is relayed leaf→gateway over ESP-NOW ([RELAY](protocol.md#relay--relayack--espnow--internet-telemetry)),
 then the gateway publishes it. 🟢 hardware-verified. **#12 (everything-release):** each node
-groups under one HA **device** with **typed child entities** (`object_id` + `expire_after`) instead of
+groups under one HA **device** with **typed child entities** (`default_entity_id` + `expire_after`; `object_id` was the original key and never pinned the id, #322) instead of
 a single packed telemetry line — verified on-wire on id7, **2026-07-12**. ⚠️ **The split is only
 partial:** live discovery on **2026-07-27** carried **3 `_voltage` and 3 `_rssi` entities and zero
 `_soc`**, so SOC (and `_role`) still ride the packed line. Docket item **D11** stays open for that
