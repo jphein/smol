@@ -44,6 +44,13 @@ t "a commented-out arm is no arm"   1 "OTA_TARGET says None"       "$SRC" 's,^(c
 t "an arm in a form it cannot read" 2 "CANNOT CHECK"               "$SRC" 's/^(const OTA_TARGET: )&str( = "c5-cyd")/\1\&'"'"'static str\2/'
 t "no arms at all"                  2 "CANNOT CHECK"               "$SRC" 's/OTA_TARGET/OTA_ID/g'
 t "a manifest without a gui_board"  2 "CANNOT CHECK"               targets/c5-cyd/target.toml '/^gui_board/d'
+t "the parser gets another id"      1 "called with '\"zz\"'"       "$SRC" 's/(parse_signed_manifest_body\()OTA_TARGET,/\1"zz",/'
+t "the parser call is gone"         2 "CANNOT CHECK"               "$SRC" 's/parse_signed_manifest_body\(/parse_other(/'
+t "the call is only in a comment"   2 "CANNOT CHECK"               "$SRC" 's,^( *let m = ota_proto::parse_signed_manifest_body),// \1,'
+t "a manifest that is not UTF-8"    2 "CANNOT CHECK"               targets/c3/target.toml '$a # \xff'
+t "a name that is not a string"     2 "CANNOT CHECK"               targets/c5-cyd/target.toml 's/^name = .*/name = 5/'
+t "a board that is not a string"    2 "CANNOT CHECK"               targets/c5-cyd/target.toml 's/^gui_board = .*/gui_board = ["board-cyd-c5"]/'
+t "gui_artifact in quotes"          2 "CANNOT CHECK"               targets/c5-cyd/target.toml 's/^gui_artifact = true/gui_artifact = "true"/'
 t "a manifest that is not TOML"     2 "CANNOT CHECK"               targets/c3/target.toml '$a = ='
 
 echo "$pass passed, $fail failed"
