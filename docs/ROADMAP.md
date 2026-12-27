@@ -520,8 +520,9 @@ screens, IO registry); the dollhouse integration layer does not.
 **Embassy re-platform.** STEP T is merged (b5971f4); the remaining phases are ported one by one.
 
 #### smol-513
-**Retire `tx_announce_bounded`'s `block_on`** once the Timer can live under a real executor waker.
-The brick-class panic is already fixed on main by the deadline poll loop.
+**Retire `tx_announce_bounded`'s `block_on`**: the code landed in #586 (3b1a1983), which awaits the
+Timer under the executor's own waker. Still owed, and it needs a board: a crown completes a relay
+fetch and survives the announce that follows.
 
 ### 6.11 Tooling, rig and release
 
