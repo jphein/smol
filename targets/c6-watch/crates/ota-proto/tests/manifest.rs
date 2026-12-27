@@ -29,8 +29,10 @@ fn good_m() -> String {
     format!("1766000000|123456|{SHA}")
 }
 
+const ME: &str = "c6-watch";
+
 fn verdict(key: &KeyPair, body: &[u8]) -> Result<Announce, ManifestReject> {
-    parse_signed_manifest_body_with(key.pk.as_ref().try_into().unwrap(), body)
+    parse_signed_manifest_body_with(key.pk.as_ref().try_into().unwrap(), ME, body)
 }
 
 #[test]
@@ -83,12 +85,14 @@ fn a_flipped_signature_bit_is_refused() {
 }
 
 #[test]
-fn a_correctly_signed_fourth_field_is_refused() {
-    // The old firmware parser used `split('|')` and ignored extras. A signed M with a 4th field
-    // is not the fleet's manifest shape; fail closed rather than guess what the extra means.
+fn a_signed_target_field_must_name_this_build() {
+    // #610: the 4th field is the target id. A genuine, newer, correctly signed manifest for
+    // another board must not pass, and neither may anything that is only nearly this build's id.
     let k = kp(7);
-    let m = format!("1766000000|123456|{SHA}|extra");
-    assert_eq!(verdict(&k, &body_for(&k, &m)).unwrap_err(), ManifestReject::Malformed);
+    for t in ["s3-cyd", "c5-cyd", "extra", "c6-watc", "c6-watchx", "C6-WATCH", " c6-watch"] {
+        let m = format!("1766000000|123456|{SHA}|{t}");
+        assert_eq!(verdict(&k, &body_for(&k, &m)).unwrap_err(), ManifestReject::WrongTarget, "{t:?}");
+    }
 }
 
 #[test]
@@ -148,6 +152,7 @@ fn every_refusal_keeps_the_refused_prefix_net_task_classifies_on() {
         ManifestReject::SignatureNotHex,
         ManifestReject::BadSignature,
         ManifestReject::Malformed,
+        ManifestReject::WrongTarget,
     ] {
         assert!(r.refusal().starts_with("refused:"), "{r:?}");
     }
@@ -160,7 +165,7 @@ fn every_refusal_keeps_the_refused_prefix_net_task_classifies_on() {
 fn the_real_fleet_key_refuses_a_throwaway_signature() {
     // The production entry point is wired to OTA_SIGNING_PUBKEY, not to whatever signed it.
     let k = kp(7);
-    assert_eq!(parse_signed_manifest_body(&body_for(&k, &good_m())).unwrap_err(), ManifestReject::BadSignature);
+    assert_eq!(parse_signed_manifest_body(ME, &body_for(&k, &good_m())).unwrap_err(), ManifestReject::BadSignature);
 }
 
 #[test]
@@ -239,4 +244,82 @@ fn the_signature_is_checked_before_anything_else_in_the_body() {
     let mut b = body_for(&signer, &good_m());
     b.extend_from_slice(b"trailing junk\n");
     assert_eq!(verdict(&device, &b).unwrap_err(), ManifestReject::BadSignature);
+}
+
+// ---- #610: the signed target id (phase 1: accepted when present, not yet required) ---------------
+
+#[test]
+fn a_manifest_naming_this_target_is_accepted_and_the_target_is_signed() {
+    let k = kp(7);
+    let m = format!("1766000000|123456|{SHA}|{ME}");
+    let a = verdict(&k, &body_for(&k, &m)).expect("a manifest for this target");
+    assert_eq!((a.build, a.size), (1_766_000_000, 123_456));
+    assert_eq!(hex(&a.sha256), SHA);
+    // The kept message is the WHOLE signed M: dropping the target would break re-verification.
+    assert_eq!(a.signed_msg(), m.as_bytes());
+    assert!(verify_signature_with(k.pk.as_ref().try_into().unwrap(), a.signed_msg(), a.sig()));
+    // Rewriting the target of a genuine manifest breaks its signature.
+    let sig = hex(k.sk.sign(format!("1766000000|123456|{SHA}|s3-cyd").as_bytes(), None).as_ref());
+    assert_eq!(verdict(&k, format!("{m}\n{sig}\n").as_bytes()).unwrap_err(), ManifestReject::BadSignature);
+}
+
+#[test]
+fn an_untargeted_manifest_is_still_accepted_in_phase_1() {
+    // The publisher emits 3 fields until every fielded watch understands 4. Phase 3 flips this test.
+    let k = kp(7);
+    assert!(verdict(&k, &body_for(&k, &good_m())).is_ok());
+}
+
+#[test]
+fn an_empty_target_or_a_fifth_field_is_malformed() {
+    let k = kp(7);
+    for tail in ["|", "||", "|c6-watch|", "|c6-watch|x"] {
+        let m = format!("1766000000|123456|{SHA}{tail}");
+        assert_eq!(verdict(&k, &body_for(&k, &m)).unwrap_err(), ManifestReject::Malformed, "{tail:?}");
+    }
+}
+
+#[test]
+fn a_target_does_not_excuse_bad_fields_and_the_widest_real_manifest_fits() {
+    let k = kp(7);
+    for m in [format!("abc|123456|{SHA}|{ME}"), format!("1766000000|123456|{}|{ME}", &SHA[..62])] {
+        assert_eq!(verdict(&k, &body_for(&k, &m)).unwrap_err(), ManifestReject::Malformed, "{m}");
+    }
+    let widest = format!("{0}|{0}|{SHA}|{ME}", u32::MAX);
+    assert!(widest.len() <= SIGNED_MSG_MAX);
+    assert!(verdict(&k, &body_for(&k, &widest)).is_ok());
+}
+
+#[test]
+fn the_mesh_form_still_refuses_a_fourth_field() {
+    // `Announce::from_signed` is shared with the mesh path, whose frame already names a board.
+    let m = format!("1766000000|123456|{SHA}|{ME}");
+    assert!(Announce::from_signed(m.as_bytes(), &[0; 64]).is_none());
+}
+
+#[test]
+fn a_signed_m_over_the_cap_with_valid_fields_is_malformed_not_a_panic() {
+    // `from_fields` holds the HTTP path's only length cap. Every field here is valid and the
+    // signature holds, so nothing but that cap stands between M and the 96-byte copy.
+    let k = kp(7);
+    let one_over = format!("{0}|{0}|{SHA}|{1}", u32::MAX, "abcdefghij");
+    assert_eq!(one_over.len(), SIGNED_MSG_MAX + 1);
+    // The clock family's manifest (`build|size|sha256hex|targethex`), signed by the same fleet key.
+    let clock = format!("1766000000|123456|{SHA}|{}", &SHA[..32]);
+    assert!(clock.len() > SIGNED_MSG_MAX);
+    for m in [one_over, clock] {
+        assert_eq!(verdict(&k, &body_for(&k, &m)).unwrap_err(), ManifestReject::Malformed, "{m}");
+    }
+}
+
+#[test]
+fn an_m_of_exactly_the_cap_is_accepted() {
+    // The widest numbers with a 9-character id, the longest `OTA_TARGET` allows.
+    let k = kp(7);
+    let id = "abcdefghi";
+    let m = format!("{0}|{0}|{SHA}|{id}", u32::MAX);
+    assert_eq!(m.len(), SIGNED_MSG_MAX);
+    let pk = k.pk.as_ref().try_into().unwrap();
+    let a = parse_signed_manifest_body_with(pk, id, &body_for(&k, &m)).expect("M at the cap");
+    assert_eq!(a.signed_msg(), m.as_bytes());
 }

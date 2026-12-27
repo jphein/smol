@@ -106,6 +106,16 @@ const LOG_STEP: u32 = 64 * 1024;
 /// First byte of every valid ESP-IDF app image.
 const ESP_IMAGE_MAGIC: u8 = 0xE9;
 
+/// #610: the target id a signed manifest may carry as its 4th field. One per board feature, named
+/// after the target; a build with no arm here does not compile. A manifest for another board is
+/// refused. Keep ids at 9 characters or fewer, or the widest M no longer fits `SIGNED_MSG_MAX`.
+#[cfg(feature = "board-waveshare-c6")]
+const OTA_TARGET: &str = "c6-watch";
+#[cfg(feature = "board-cyd-c5")]
+const OTA_TARGET: &str = "c5-cyd";
+#[cfg(feature = "board-esp32s3-cyd")]
+const OTA_TARGET: &str = "s3-cyd";
+
 /// Const decimal parser for [`BUILD_EPOCH`]: any non-digit (or empty) → 0,
 /// so a malformed `OTA_BUILD` degrades to "dev build", never a compile error.
 const fn parse_u64_or_zero(s: &str) -> u64 {
@@ -311,7 +321,7 @@ async fn run(
 
     // --- #489: signed manifest, verified BEFORE the first flash write ---------
     // The mesh path verifies ed25519 before trusting a byte; the HTTP path now
-    // does the same. `<image-url>.manifest` = M ("build|size|sha256hex") + sig.
+    // does the same. `<image-url>.manifest` = M ("build|size|sha256hex[|target]") + sig.
     // BUILD_EPOCH monotonicity re-checked against the SIGNED build id, so a
     // forged announce cannot ride a stale-but-genuine manifest downgrade.
     let manifest = {
@@ -321,7 +331,7 @@ async fn run(
         let body = http_get_small(stack, &murl, 512).await?;
         // The verdict (signature BEFORE any field, shape, newer-than-running, size vs slot)
         // is ota_proto's, host-tested in crates/ota-proto/tests/manifest.rs.
-        let m = ota_proto::parse_signed_manifest_body(&body).map_err(|e| e.refusal())?;
+        let m = ota_proto::parse_signed_manifest_body(OTA_TARGET, &body).map_err(|e| e.refusal())?;
         ota_proto::http_gate(&m, BUILD_EPOCH, slot_size).map_err(|e| e.refusal())?;
         m
     };
