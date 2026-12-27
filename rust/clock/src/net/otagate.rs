@@ -125,7 +125,8 @@ pub fn latch_after_flush(pending: bool, quiet: u8, flush: FlushView) -> (bool, u
     if flush.install_seen {
         return (true, 0);
     }
-    if !pending || !(flush.connected && flush.received) {
+    let trusted = flush.connected && flush.received;
+    if !pending || !trusted {
         return (pending, quiet);
     }
     let quiet = quiet.saturating_add(1);
