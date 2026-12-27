@@ -156,7 +156,7 @@ while IFS= read -r line; do
         json="$(gh api "repos/${SMOL_REPO:-jphein/smol}/issues/$a1" --jq '{s:.state,p:(.pull_request!=null)}' 2>/dev/null)"
         if [ -z "$json" ]; then bad "$label  [could not read issue $a1]"; continue; fi
         state="$(printf '%s' "$json" | sed -n 's/.*"s":"\([a-z]*\)".*/\1/p')"
-        ispr="$(printf '%s' "$json" | grep -q '"p":true' && echo yes || echo no)"
+        ispr="$(grep <<<"$json" -q '"p":true' && echo yes || echo no)"
         want="${kind#issue-}"
         if [ "$ispr" = yes ]; then bad "$label  [#$a1 is a PR, not an issue]"
         elif [ "$state" = "$want" ]; then ok "$label"
@@ -165,7 +165,7 @@ while IFS= read -r line; do
         json="$(gh api "repos/${SMOL_REPO:-jphein/smol}/pulls/$a1" --jq '{s:.state,m:.merged}' 2>/dev/null)"
         if [ -z "$json" ]; then bad "$label  [could not read PR $a1]"; continue; fi
         state="$(printf '%s' "$json" | sed -n 's/.*"s":"\([a-z]*\)".*/\1/p')"
-        merged="$(printf '%s' "$json" | grep -q '"m":true' && echo yes || echo no)"
+        merged="$(grep <<<"$json" -q '"m":true' && echo yes || echo no)"
         if [ "$kind" = pr-merged ]; then
           [ "$merged" = yes ] && ok "$label" || bad "$label  [not merged; state '$state']"
         else
@@ -198,7 +198,7 @@ while IFS= read -r line; do
       *)
         bad "$label  [UNKNOWN check kind '$kind' — a check nobody can evaluate is not a check]" ;;
     esac
-  done < <(printf '%s' "$stripped" | grep -o '<!-- check:[^>]*-->' \
+  done < <(grep <<<"$stripped" -o '<!-- check:[^>]*-->' \
              | sed 's/<!-- check:[[:space:]]*//; s/[[:space:]]*-->//')
 done <<< "$BODY"
 

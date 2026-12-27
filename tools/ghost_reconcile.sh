@@ -240,7 +240,7 @@ stale=0; unknown=0; sentinel=0; live_ok=0; duty=0; malformed=0
 prodclass() { # $1=id → c3 | c6 | none
   local d; d="$(grep -a " $ROOT/$1/diag " "$LOG" | tail -1 | awk '{ $1=""; $2=""; print }')"
   [ -z "$d" ] && { echo none; return; }
-  local slot; slot="$(printf '%s' "$d" | grep -oaE '\|?slot=[^|[:space:]]*' | head -1 | cut -d= -f2)"
+  local slot; slot="$(grep <<<"$d" -oaE '\|?slot=[^|[:space:]]*' | head -1 | cut -d= -f2)"
   case "${slot:-}" in ''|*[!0-9]*) echo c6;; *) echo c3;; esac
 }
 
