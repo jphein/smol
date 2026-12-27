@@ -265,7 +265,7 @@ fn a_manifest_naming_this_target_is_accepted_and_the_target_is_signed() {
 
 #[test]
 fn an_untargeted_manifest_is_still_accepted_in_phase_1() {
-    // The publisher emits 3 fields until every fielded watch understands 4. Phase 2 flips this test.
+    // The publisher emits 3 fields until every fielded watch understands 4. Phase 3 flips this test.
     let k = kp(7);
     assert!(verdict(&k, &body_for(&k, &good_m())).is_ok());
 }
@@ -295,4 +295,31 @@ fn the_mesh_form_still_refuses_a_fourth_field() {
     // `Announce::from_signed` is shared with the mesh path, whose frame already names a board.
     let m = format!("1766000000|123456|{SHA}|{ME}");
     assert!(Announce::from_signed(m.as_bytes(), &[0; 64]).is_none());
+}
+
+#[test]
+fn a_signed_m_over_the_cap_with_valid_fields_is_malformed_not_a_panic() {
+    // `from_fields` holds the HTTP path's only length cap. Every field here is valid and the
+    // signature holds, so nothing but that cap stands between M and the 96-byte copy.
+    let k = kp(7);
+    let one_over = format!("{0}|{0}|{SHA}|{1}", u32::MAX, "abcdefghij");
+    assert_eq!(one_over.len(), SIGNED_MSG_MAX + 1);
+    // The clock family's manifest (`build|size|sha256hex|targethex`), signed by the same fleet key.
+    let clock = format!("1766000000|123456|{SHA}|{}", &SHA[..32]);
+    assert!(clock.len() > SIGNED_MSG_MAX);
+    for m in [one_over, clock] {
+        assert_eq!(verdict(&k, &body_for(&k, &m)).unwrap_err(), ManifestReject::Malformed, "{m}");
+    }
+}
+
+#[test]
+fn an_m_of_exactly_the_cap_is_accepted() {
+    // The widest numbers with a 9-character id, the longest `OTA_TARGET` allows.
+    let k = kp(7);
+    let id = "abcdefghi";
+    let m = format!("{0}|{0}|{SHA}|{id}", u32::MAX);
+    assert_eq!(m.len(), SIGNED_MSG_MAX);
+    let pk = k.pk.as_ref().try_into().unwrap();
+    let a = parse_signed_manifest_body_with(pk, id, &body_for(&k, &m)).expect("M at the cap");
+    assert_eq!(a.signed_msg(), m.as_bytes());
 }

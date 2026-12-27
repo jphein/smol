@@ -231,7 +231,8 @@ impl Announce {
     pub fn sig(&self) -> &[u8; 64] {
         &self.sig
     }
-    /// The exact signed manifest bytes M = `"build|size|sha256hex"` (verify sig over THIS).
+    /// The exact signed manifest bytes M = `"build|size|sha256hex"`, plus `"|target"` when an HTTP
+    /// manifest carried one (#610). Verify the sig over THIS.
     pub fn signed_msg(&self) -> &[u8] {
         &self.signed_msg[..self.signed_len]
     }
@@ -250,6 +251,8 @@ impl Announce {
     /// `fields` is `build|size|sha256hex`; `m` is the whole signed message it came from, kept for
     /// re-verification. They differ only when M carries a target id (#610).
     fn from_fields(fields: &str, m: &[u8], sig: &[u8; 64]) -> Option<Announce> {
+        // The HTTP path's ONLY length cap on M (`from_signed` has its own): without it a correctly
+        // signed over-cap M panics in the copy below.
         if m.len() > SIGNED_MSG_MAX {
             return None;
         }
@@ -444,7 +447,7 @@ pub fn parse_signed_manifest_body_with(
     let a = Announce::from_fields(fields, m.as_bytes(), &sig).ok_or(ManifestReject::Malformed)?;
     match target {
         // PHASE 1: an untargeted manifest is accepted, because that is what `ota_push.sh` still emits.
-        // Phase 2 makes this arm a refusal once every fielded watch understands the 4th field.
+        // Phase 2 makes the publisher emit the 4th field; phase 3 makes this arm a refusal.
         None => Ok(a),
         Some(t) if t.is_empty() || t.contains('|') => Err(ManifestReject::Malformed),
         Some(t) if t == my_target => Ok(a),
