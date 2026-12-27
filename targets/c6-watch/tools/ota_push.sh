@@ -63,7 +63,7 @@ BROKER_PORT="${MQTT_BROKER##*:}"
 OTA_DEST="ubox0:/home/jp/watch-ota/watch.bin"
 
 # ONE exit handler for everything this run creates. A second `trap ... EXIT` REPLACES the first, which
-# is how the build files in $TMP used to outlive every signed push. INT and TERM exit, so it runs then too.
+# is how the build files in $TMP used to outlive every signed push. Signals exit, so it runs then too.
 TMP="" _msgf="" _keyf=""
 cleanup() {
     [ -z "$_msgf" ] || shred -u "$_msgf" 2>/dev/null || true
@@ -71,6 +71,7 @@ cleanup() {
     [ -z "$TMP" ] || rm -rf "$TMP"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -240,7 +241,10 @@ else
     SIZE=$(stat -c%s "$TMP/watch.bin")
     SHA=$(sha256sum "$TMP/watch.bin" | cut -d' ' -f1)
     M="${EPOCH}|${SIZE}|${SHA}"
-    _msgf="$(mktemp)"; _keyf="$(mktemp -p /dev/shm 2>/dev/null || mktemp)"
+    _msgf="$(mktemp)"
+    # RAM only, and mktemp makes it 0600 before a key byte is written. No fallback: $TMPDIR can be a disk
+    # or a synced tree, where a shredded key may live on.
+    _keyf="$(mktemp -p /dev/shm)" || { echo "ota_push: ABORT - no RAM-backed temp dir (/dev/shm) for the signing key" >&2; exit 4; }
     bw get notes "$SIGNING_KEY_ITEM" > "$_keyf" 2>/dev/null || {
         shred -u "$_msgf" "$_keyf" 2>/dev/null
         echo "ota_push: ABORT - couldn't read signing key '$SIGNING_KEY_ITEM' from bw" >&2
@@ -249,7 +253,7 @@ else
         exit 4
     }
     printf '%s' "$M" > "$_msgf"   # printf, NOT echo: M is exact wire bytes
-    SIG="$(openssl pkeyutl -sign -rawin -inkey "$_keyf" -in "$_msgf" | xxd -p -c 64)"
+    SIG="$(openssl pkeyutl -sign -rawin -inkey "$_keyf" -in "$_msgf" | xxd -p -c 64)" || { echo "ota_push: ABORT - ed25519 signing failed" >&2; exit 4; }
     shred -u "$_msgf" "$_keyf" 2>/dev/null
     case "$SIG" in *[!0-9a-f]*|"") echo "ota_push: ABORT - ed25519 signing failed" >&2; exit 4;; esac
     [ "${#SIG}" -eq 128 ] || { echo "ota_push: ABORT - sig wrong length ${#SIG}" >&2; exit 4; }

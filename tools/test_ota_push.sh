@@ -28,20 +28,40 @@ stub ssh 'echo "$*" >> "$W/ssh.args"'
 # scp -q SRC DEST: a fetch from familiar makes the file, an upload lands in $W/served/.
 stub scp 'case "$2" in familiar:*) echo elf > "$3";; *) cp "$2" "$W/served/$(basename "$3")";; esac'
 # The key's temp file goes to $T/shm instead of /dev/shm, so a case can see whether it was removed.
-stub mktemp 'exec /usr/bin/mktemp "${@//\/dev\/shm/$T/shm}"'
-stub bw '[ -z "${VAULT_LOCKED:-}" ] || exit 1; cat "$W/key.pem"'
+# Everything else mktemp makes lands in $T/other, so the key is told apart from the message file.
+stub mktemp '[ -z "${NO_SHM:-}" ] || case "$*" in */dev/shm*) exit 1;; esac
+exec /usr/bin/mktemp "${@//\/dev\/shm/$T/shm}"'
+# The vault: locked, handing out something that is not a key, or handing out the key and then holding
+# until released (20 s at most), so a case can look at the live key file and signal the script.
+stub bw '[ -z "${VAULT_LOCKED:-}" ] || exit 1
+[ -z "${NOT_A_KEY:-}" ] || { echo "not a key"; exit 0; }
+cat "$W/key.pem"
+[ -z "${STALL:-}" ] || { touch "$T/stalled"; i=0; while [ ! -e "$T/release" ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i + 1)); done; }'
 
 # One fresh copy of the watch tree per case, so the script's own config stamp stays in the temp dir.
-push() { # case-name args...
+push() { # case-name [--signal SIG] args...   leaves the exit code in $rc
   T="$W/$1"; shift
-  mkdir -p "$T/tools" "$T/.cargo" "$T/shm"
+  mkdir -p "$T/tools" "$T/.cargo" "$T/shm" "$T/other"
   cp "$SRC" "$T/tools/ota_push.sh"
   printf '[env]\nMQTT_BROKER="192.0.2.1:1883"\nOTA_URL="http://192.0.2.1:8000/watch.bin"\n' > "$T/.cargo/config.toml"
   rm -rf "$W/served" "$W"/*.args; mkdir "$W/served"
-  env -u FEATURES W="$W" T="$T" TMPDIR="$T/shm" PATH="$W/bin:$PATH" bash "$T/tools/ota_push.sh" "$@" > "$T/out" 2>&1
-  rc=$?
+  local sig=""
+  if [ "${1:-}" = --signal ]; then sig="$2"; shift 2; fi
+  # `set -m`: a background job of a non-interactive shell otherwise starts with INT ignored for good.
+  set -m
+  env -u FEATURES W="$W" T="$T" TMPDIR="$T/other" PATH="$W/bin:$PATH" bash "$T/tools/ota_push.sh" "$@" > "$T/out" 2>&1 &
+  local pid=$!
+  set +m
+  if [ -n "$sig" ]; then
+    local i=0
+    while [ ! -e "$T/stalled" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+    mode="$(stat -c %a "$T"/shm/* 2>/dev/null) $(find "$T/shm" -type f | wc -l)"
+    kill -"$sig" "$pid"
+    touch "$T/release"
+  fi
+  wait "$pid"; rc=$?
 }
-leftovers() { find "$T/tmp" "$T/shm" -mindepth 1 2>/dev/null | head -n 5; }
+leftovers() { find "$T/tmp" "$T/shm" "$T/other" -mindepth 1 2>/dev/null | head -n 5; }
 
 echo "test_ota_push:"
 
@@ -82,5 +102,24 @@ VAULT_LOCKED=1 push locked --features story
 if [ $rc = 4 ] && [ ! -f "$W/served/watch.bin.manifest" ] && [ ! -f "$W/ssh.args" ]; then
   ok "no signing key: exit 4, no manifest, no announce"; else bad "no signing key: rc $rc"; fi
 if [ -z "$(leftovers)" ]; then ok "an aborted push leaves no build files and no key file"; else bad "an aborted push left files behind"; fi
+
+NOT_A_KEY=1 push badkey
+if [ $rc = 4 ] && grep -q 'ABORT - ed25519 signing failed' "$T/out" && [ ! -f "$W/served/watch.bin.manifest" ] && [ ! -f "$W/ssh.args" ]; then
+  ok "a signing failure: exit 4 with its message, no manifest, no announce"; else bad "signing failure: rc $rc, $(tail -n 1 "$T/out")"; fi
+if [ -z "$(leftovers)" ]; then ok "a signing failure leaves no key file"; else bad "a signing failure left files behind: $(leftovers | tr '\n' ' ')"; fi
+
+NO_SHM=1 push noshm
+if [ $rc = 4 ] && grep -q 'ABORT - no RAM-backed temp dir' "$T/out" && [ ! -f "$W/served/watch.bin.manifest" ]; then
+  ok "no /dev/shm: refused, the key is not written elsewhere"; else bad "no /dev/shm: rc $rc, $(tail -n 1 "$T/out")"; fi
+
+# A signal while the key is live. bash runs the trap once the held vault stub returns.
+for s in HUP:129 INT:130 TERM:143; do
+  sig="${s%:*}"
+  STALL=1 push "sig$sig" --signal "$sig"
+  if [ "$mode" = "600 1" ]; then ok "$sig: the live key file is alone in /dev/shm, mode 600"; else bad "$sig: live key file is '$mode' (want '600 1')"; fi
+  if [ $rc = "${s#*:}" ] && [ ! -f "$W/served/watch.bin.manifest" ] && [ ! -f "$W/ssh.args" ]; then
+    ok "$sig while the key is live: exit $rc, nothing published"; else bad "$sig while the key is live: rc $rc"; fi
+  if [ -z "$(leftovers)" ]; then ok "$sig leaves no key file and no build files"; else bad "$sig left files behind: $(leftovers | tr '\n' ' ')"; fi
+done
 
 if [ $fails = 0 ]; then echo "test_ota_push: all cases pass"; else echo "test_ota_push: $fails FAILED"; exit 1; fi
