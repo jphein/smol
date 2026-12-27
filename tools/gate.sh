@@ -1001,6 +1001,15 @@ if [ "$run_host" = 1 ]; then
     bad "test ota-proto"; tail -15 "$log" | sed 's/^/        /'
   fi
 
+  # targets/c6-watch/tools/ota_push.sh: the watch's signed-update publisher. Nothing ran it, and a plain
+  # push had been dying on an unset FEATURES. Hermetic: every outside command is a stub, the key is a throwaway.
+  step "c6-watch ota_push.sh, end to end against stubs"
+  if out=$("$ROOT/tools/test_ota_push.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -2; ok "test_ota_push"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_ota_push"
+  fi
+
   # #350: prove the matrix checker's arms can fail. Pure text, no cargo — see the file header
   # for why a green-only demonstration is not evidence.
   # #351: prove the byte-free source arm can fail. Pure text, no cargo.

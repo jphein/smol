@@ -62,9 +62,22 @@ BROKER_PORT="${MQTT_BROKER##*:}"
 
 OTA_DEST="ubox0:/home/jp/watch-ota/watch.bin"
 
+# ONE exit handler for everything this run creates. A second `trap ... EXIT` REPLACES the first, which
+# is how the build files in $TMP used to outlive every signed push. INT and TERM exit, so it runs then too.
+TMP="" _msgf="" _keyf=""
+cleanup() {
+    [ -z "$_msgf" ] || shred -u "$_msgf" 2>/dev/null || true
+    [ -z "$_keyf" ] || shred -u "$_keyf" 2>/dev/null || true
+    [ -z "$TMP" ] || rm -rf "$TMP"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # --- args: --announce-only, --clear, --target <sigil> ------------------------
 ANNOUNCE_ONLY=0
 CLEAR=0
+FEATURES="${FEATURES:-}"
 TARGET=""
 OTA_URL_OVERRIDE=""
 while [ $# -gt 0 ]; do
@@ -160,8 +173,6 @@ else
     # an 80MB ELF was being copied into tmpfs with no cleanup on every push.
     mkdir -p "$(dirname "$0")/../tmp"
     TMP="$(mktemp -d "$(dirname "$0")/../tmp/ota-push-XXXXXX")"
-    trap 'rm -rf "$TMP"' EXIT
-    trap 'rm -rf "$TMP"' EXIT
     scp -q "familiar:$ELF_REMOTE" "$TMP/esp32c6-watch.elf"
     # espflash may be absent from a non-login shell's PATH; fall back to cargo bin.
     ESPFLASH="$(command -v espflash || echo "$HOME/.cargo/bin/espflash")"
@@ -181,7 +192,8 @@ else
     # than none. This line is what to compare against the watch's SYSTEM page.
     # `strings` splits on the NUL terminator, which a portable grep pattern
     # cannot express; the marker is NUL-terminated for exactly this reason.
-    SIGIL_STAMP=$(strings -a "$TMP/watch.bin" | grep -o 'WSIGIL:.*' | head -1 | cut -c8-)
+    # `|| true`: no marker is the WARNING below, not a silent death under pipefail.
+    SIGIL_STAMP=$(strings -a "$TMP/watch.bin" | grep -o 'WSIGIL:.*' | head -1 | cut -c8- || true)
     if [ -n "$SIGIL_STAMP" ]; then
         echo "ota_push: ============================================"
         echo "ota_push:  BUILD  $(echo "$SIGIL_STAMP" | cut -d'|' -f1)"
@@ -229,7 +241,6 @@ else
     SHA=$(sha256sum "$TMP/watch.bin" | cut -d' ' -f1)
     M="${EPOCH}|${SIZE}|${SHA}"
     _msgf="$(mktemp)"; _keyf="$(mktemp -p /dev/shm 2>/dev/null || mktemp)"
-    trap 'shred -u "$_msgf" "$_keyf" 2>/dev/null' EXIT INT TERM
     bw get notes "$SIGNING_KEY_ITEM" > "$_keyf" 2>/dev/null || {
         shred -u "$_msgf" "$_keyf" 2>/dev/null
         echo "ota_push: ABORT - couldn't read signing key '$SIGNING_KEY_ITEM' from bw" >&2
