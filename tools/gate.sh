@@ -1410,6 +1410,20 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_board_consts"
   fi
 
+  # #610: a watch refuses a signed manifest that names another board, so its own id and the one in
+  # targets/*/target.toml (the publisher's side) must be the same string. Text only.
+  step "OTA target ids: firmware and target.toml agree (#610)"
+  if out=$("$ROOT/tools/check_ota_targets.py" "$ROOT" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "ota targets"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "ota targets"
+  fi
+  if out=$("$ROOT/tools/test_ota_targets.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_ota_targets"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_ota_targets"
+  fi
+
   # The tag diff's three outcomes (match / DRIFT / UNREAD) stay apart, and a real drift does not
   # end the run early (fw gate 2026-12-19: a failed blob fetch printed as DRIFT in three jobs).
   # Host arm only: it clones the public upstream once, and the live check above runs in every arm.
