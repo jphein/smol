@@ -37,12 +37,12 @@ for d in "$CASES"/*/; do
 
   if [ "$want" = "OK" ]; then
     if [ "$rc" = 0 ]; then note "$name — passes"
-    else oops "$name: expected pass, got $rc — $(printf '%s' "$out" | grep FAIL | head -1)"; fi
+    else oops "$name: expected pass, got $rc — $(grep <<<"$out" FAIL | head -1)"; fi
   else
     if [ "$rc" != 1 ]; then
       oops "$name: expected exit 1, got $rc"
-    elif ! printf '%s' "$out" | grep -qF -- "$want"; then
-      oops "$name: failed but not with '$want' — got: $(printf '%s' "$out" | grep FAIL | head -1)"
+    elif ! grep <<<"$out" -qF -- "$want"; then
+      oops "$name: failed but not with '$want' — got: $(grep <<<"$out" FAIL | head -1)"
     else
       note "$name — caught: $want"
     fi

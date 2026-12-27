@@ -26,7 +26,7 @@ expect() {
   local out rc
   out=$(python3 -B "$CK" "$TMP/$1.toml" 2>&1); rc=$?
   if [ "$rc" -ne "$2" ]; then oops "$1: exit $rc, wanted $2 :: $out"; return; fi
-  if [ -n "${3:-}" ] && ! printf '%s' "$out" | grep -qF -- "$3"; then oops "$1: no '$3' in :: $out"; return; fi
+  if [ -n "${3:-}" ] && ! grep <<<"$out" -qF -- "$3"; then oops "$1: no '$3' in :: $out"; return; fi
   note "$1 (exit $rc)"
 }
 

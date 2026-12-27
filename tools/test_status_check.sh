@@ -64,11 +64,11 @@ python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$TMP/bad.json" 2>/de
 
 # 7. the text form is unchanged
 out=$("$SC" --body-file "$TMP/badfile.md" 2>&1); rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q "1/2 claims hold." && printf '%s' "$out" | grep -q "THE DOC IS WRONG" \
+[ "$rc" -eq 1 ] && grep <<<"$out" -q "1/2 claims hold." && grep <<<"$out" -q "THE DOC IS WRONG" \
   && ok "text form: exit 1, '1/2 claims hold.'" || bad "text form changed: rc=$rc"
 
 # 8. --help still reaches the USAGE block (the header grew)
-"$SC" --help 2>&1 | grep -q -- "--json" && ok "--help lists --json" || bad "--help does not list --json"
+grep <<<"$("$SC" --help 2>&1)" -q -- "--json" && ok "--help lists --json" || bad "--help does not list --json"
 
 printf '%d ok, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

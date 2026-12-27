@@ -42,13 +42,13 @@ chmod +x "$shim/rustup" "$shim/cargo"
 
 out="$(PATH="$shim:$PATH" CARGO="$shim/cargo" "$ROOT/tools/lint_chips.sh" esp32s3 2>&1)"; rc=$?
 if [ "$rc" != 3 ]; then oops "no toolchain: expected exit 3 (nothing linted), got $rc"
-elif ! printf '%s' "$out" | grep -q 'SKIP.*esp32s3.*NOT linted'; then oops "no toolchain: no SKIP line for esp32s3"
+elif ! grep <<<"$out" -q 'SKIP.*esp32s3.*NOT linted'; then oops "no toolchain: no SKIP line for esp32s3"
 elif [ -e "$work/cargo-called" ]; then oops "no toolchain: cargo was invoked anyway"
 else note "no toolchain — SKIP, exit 3, cargo never invoked"; fi
 
 out="$(PATH="$shim:$PATH" CARGO="$shim/cargo" "$ROOT/tools/lint_chips.sh" --require-toolchains esp32s3 2>&1)"; rc=$?
 if [ "$rc" != 1 ]; then oops "--require-toolchains: expected exit 1, got $rc"
-elif ! printf '%s' "$out" | grep -q 'FAIL.*esp32s3.*requires it'; then oops "--require-toolchains: no FAIL line"
+elif ! grep <<<"$out" -q 'FAIL.*esp32s3.*requires it'; then oops "--require-toolchains: no FAIL line"
 else note "no toolchain + --require-toolchains — FAIL, exit 1"; fi
 
 # ── 3/4: control + planted, on a mirror ───────────────────────────────────────────────────────
@@ -80,7 +80,7 @@ else
         out="$("$m/tools/lint_chips.sh" esp32s3 2>&1)"; rc=$?
         if [ "$rc" != 1 ]; then oops "planted: expected exit 1, got $rc — the arm did not see an S3-only warning"
         elif ! grep -q 'lint_chips_planted' "$m/tmp/lint-chips-esp32s3.log"; then
-          oops "planted: red, but not on the plant — $(printf '%s' "$out" | grep -m1 error)"
+          oops "planted: red, but not on the plant — $(grep <<<"$out" -m1 error)"
         else note "planted — an unused variable in S3-only code fails the arm"; fi
       fi
     fi

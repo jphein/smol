@@ -32,7 +32,7 @@ W() { echo "$work/tree/rust/clock/src/net/wifi.rs"; }
 expect() {
   local label="$1" want="$2" text="$3" out rc
   out="$(python3 -I "$CHK" "$work/tree" 2>&1)"; rc=$?
-  if [ "$rc" -eq "$want" ] && printf '%s' "$out" | grep -q -- "$text"; then ok "$label"
+  if [ "$rc" -eq "$want" ] && grep <<<"$out" -q -- "$text"; then ok "$label"
   else no "$label (rc=$rc, wanted $want and '$text')"; printf '%s\n' "$out" | sed 's/^/        /' | head -6; fi
 }
 

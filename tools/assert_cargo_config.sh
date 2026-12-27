@@ -92,7 +92,7 @@ assert_cargo_config() {
             return 1
         fi
         # -F: markers are literals, not patterns (`-Tlinkall.x` contains a regex `.`).
-        printf '%s' "$section" | grep -qF -- "$marker" || missing+=("$marker")
+        grep <<<"$section" -qF -- "$marker" || missing+=("$marker")
     done <<< "$markers"
 
     if [ ${#missing[@]} -gt 0 ]; then
