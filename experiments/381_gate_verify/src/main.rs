@@ -88,13 +88,13 @@ fn main() {
     );
 
     // ---- 7. #329 B3: a latch with no order behind it is released, and only then -----------------
-    // One flush is (install_seen, trusted). `run` starts from a latch that is already set.
-    let run = |flushes: &[(bool, bool)]| {
-        flushes.iter().fold((true, 0u8), |(p, q), &(seen, trusted)| latch_after_flush(p, q, seen, trusted))
-    };
-    const QUIET: (bool, bool) = (false, true);
-    const DEAF: (bool, bool) = (false, false);
-    const SEEN: (bool, bool) = (true, true);
+    // `run` starts from a latch that is already set.
+    let run = |flushes: &[FlushView]| flushes.iter().fold((true, 0u8), |(p, q), &f| latch_after_flush(p, q, f));
+    const QUIET: FlushView = FlushView { install_seen: false, connected: true, received: true };
+    const DEAF: FlushView = FlushView { received: false, ..QUIET };
+    const NO_LINK: FlushView = FlushView { connected: false, ..QUIET };
+    const SEEN: FlushView = FlushView { install_seen: true, ..QUIET };
+    assert_eq!(LATCH_RELEASE_FLUSHES, 3, "changing the release count is a decision, not a refactor");
     let k = LATCH_RELEASE_FLUSHES as usize;
 
     let (pending, quiet) = run(&vec![QUIET; k]);
@@ -110,10 +110,11 @@ fn main() {
     broken.extend(vec![QUIET; k - 1]);
     assert!(run(&broken).0, "an order seen in between must restart the count");
     // Seen on a flush that then failed is still seen.
-    assert!(latch_after_flush(false, 0, true, false).0, "a seen order latches even on an untrusted flush");
+    assert!(latch_after_flush(false, 0, FlushView { install_seen: true, ..DEAF }).0, "a seen order latches even on an untrusted flush");
 
     // A flush that received nothing is not evidence: it neither counts nor resets.
     assert!(run(&vec![DEAF; 300]).0, "a deaf crown must not release the latch");
+    assert!(run(&vec![NO_LINK; 300]).0, "a flush that never connected must not release the latch");
     let mut mixed = vec![QUIET; k - 1];
     mixed.push(DEAF);
     assert!(run(&mixed).0, "a deaf flush must not count");
@@ -121,7 +122,7 @@ fn main() {
     assert!(!run(&mixed).0, "a deaf flush must not reset the count either");
 
     // Nothing latched: quiet flushes leave it alone and accumulate nothing.
-    assert_eq!(latch_after_flush(false, 0, false, true), (false, 0));
+    assert_eq!(latch_after_flush(false, 0, QUIET), (false, 0));
 
     println!(
         "381_gate_verify: OK — crown self-OTA gate ({} pre-relay retries to veto expiry)",

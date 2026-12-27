@@ -2428,8 +2428,9 @@ pub struct RadioManager {
     /// self-OTA (`do_install`) so a relay is never interrupted by the gateway rebooting into a
     /// fresh build mid-session (and the two OTAs never collide/thrash the fleet).
     leaf_ota_pending: bool,
-    /// #329 B3: consecutive trusted flushes that saw no leaf install while `leaf_ota_pending` was
-    /// set. `otagate::latch_after_flush` releases the latch when it reaches its limit.
+    /// #329 B3: trusted flushes since a leaf install was last seen, while `leaf_ota_pending` is set
+    /// (untrusted ones neither count nor reset). `otagate::latch_after_flush` releases the latch
+    /// when it reaches its limit.
     leaf_ota_quiet: u8,
     /// #3 (self-OTA-first, multi-leaf gap): true while ANY leaf still holds a retained OTA install,
     /// as observed by the last TRUSTED gateway flush. Distinct from the per-session
@@ -6791,8 +6792,11 @@ impl RadioManager {
         (self.leaf_ota_pending, self.leaf_ota_quiet) = crate::net::otagate::latch_after_flush(
             self.leaf_ota_pending,
             self.leaf_ota_quiet,
-            leaf_install_seen,
-            ok && elect.downstream_seen,
+            crate::net::otagate::FlushView {
+                install_seen: leaf_install_seen,
+                connected: ok,
+                received: elect.downstream_seen,
+            },
         );
         // #329 B1: BOUND that latch — a leaf CONFIRMED at the staged build (the #111 version-flip
         // sweep) releases the crown's own self-install. The safety argument lives at the sweep

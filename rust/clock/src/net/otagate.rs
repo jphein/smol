@@ -91,27 +91,41 @@ pub fn crown_may_self_install(
     leaf_veto_expired(fetch_retries) || (!leaf_ota_pending && !leaf_installs_outstanding)
 }
 
-/// Consecutive trusted flushes that see no leaf install before a held `leaf_ota_pending` is
+/// Trusted flushes since a leaf install was last seen before a held `leaf_ota_pending` is
 /// released (#329 B3). The same 3 as the other OTA budgets.
 pub const LATCH_RELEASE_FLUSHES: u8 = 3;
+
+/// What one gateway flush saw. Named fields, so a caller cannot swap two bools unnoticed.
+#[derive(Clone, Copy)]
+pub struct FlushView {
+    /// A retained leaf install was seen.
+    pub install_seen: bool,
+    /// The broker accepted the connection.
+    pub connected: bool,
+    /// Something retained came down (`MeshElect::downstream_seen`).
+    pub received: bool,
+}
 
 /// #329 B3: `leaf_ota_pending` and its quiet-flush count after one gateway flush.
 ///
 /// The latch is otherwise cleared by a terminal relay outcome or by a version flip seen while the
-/// order is still retained. A relay that reached its leaf without a terminal outcome, whose order
-/// is then removed some other way (by hand, or by another crown), hits neither: the latch held the
-/// crown's own update until a reboot.
+/// order is still retained. Two paths end with neither, and held the crown's own update until a
+/// reboot:
+/// * a terminal outcome clears the latch, but the next flush still drains the order before it
+///   publishes the retained clear, and seeing it sets the latch again;
+/// * a relay reached its leaf without a terminal outcome, and the order was then removed some other
+///   way (by hand, or by another crown).
 ///
-/// * `install_seen`: the flush saw a retained leaf install. The latch is set and the count restarts,
-///   so an unresolved leaf keeps its protection for as long as its order exists.
-/// * `trusted`: the flush connected AND received something. A crown whose downstream is dead sees no
-///   orders either, and that is not evidence that there are none.
+/// Seeing an order sets the latch and restarts the count, so an unresolved leaf keeps its protection
+/// for as long as its order exists. A flush counts only if it connected AND received something: a
+/// crown whose downstream is dead sees no orders either, and that is not evidence that there are
+/// none. Such a flush neither counts nor resets.
 #[inline]
-pub fn latch_after_flush(pending: bool, quiet: u8, install_seen: bool, trusted: bool) -> (bool, u8) {
-    if install_seen {
+pub fn latch_after_flush(pending: bool, quiet: u8, flush: FlushView) -> (bool, u8) {
+    if flush.install_seen {
         return (true, 0);
     }
-    if !pending || !trusted {
+    if !pending || !(flush.connected && flush.received) {
         return (pending, quiet);
     }
     let quiet = quiet.saturating_add(1);
