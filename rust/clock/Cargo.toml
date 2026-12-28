@@ -220,7 +220,7 @@ embassy-net = { version = "0.9.1", optional = true, features = [
 ] }
 # #335 P1.5 (declared now, consumed later): the Channel + Signal + CriticalSectionRawMutex behind
 # the DR-H1 mirror atomics and the WIFI_CMD queue.
-embassy-sync = { version = "0.7", optional = true }
+embassy-sync = { version = "0.8", optional = true }
 # rv32imc (the C3) has NO native atomics — unlike the C6 watch's rv32imac — so embassy-sync and
 # embassy-net reach for portable-atomic's polyfills. We take NO features, because there is nothing
 # left to ask for: `cargo tree -e features` shows portable-atomic v1.14.0 ALREADY in the device
