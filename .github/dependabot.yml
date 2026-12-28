@@ -60,7 +60,8 @@ updates:
       - dependency-name: "egui*"
       # bevy (rust/viz/observatory only): every 0.x release is breaking, and 0.14 -> 0.20 (#626) does
       # not compile: the scene still uses Camera2dBundle and BloomSettings. Migrate it by hand in one
-      # PR, with a look at the picture, then drop this line.
+      # PR, with a look at the picture, then drop this line. This silences security updates for bevy
+      # too: accepted, because observatory is a tool run by hand on a workstation and never shipped.
       - dependency-name: "bevy"
 
   # ---- GitHub Actions (.github/workflows) ---------------------------------

@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Toolchain (repo-pinned stable + riscv32imc)
         run: rustup show >/dev/null && rustup target add riscv32imc-unknown-none-elf
       - name: espflash (packager)
@@ -71,7 +71,7 @@ jobs:
       - name: Build the riscv artifacts
         run: bash tools/release_targets.sh out c3
       # #574: STAGE only. Publishing is the publish job's, after every build job has succeeded.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with: { name: riscv-artifacts, path: out/, if-no-files-found: error, retention-days: 3 }
   riscv-gui-targets:
     name: riscv GUI artifacts (c6-watch, c5-cyd)
@@ -80,7 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45          # Slint compiles the scene set from source; slower than a fleet image
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # targets/c6-watch/rust-toolchain.toml pins `stable` + rust-src + riscv32imac, and rustup
       # honours it on entry to that directory, so this is belt-and-braces rather than the
       # mechanism. NOTE: no espup here — these two boards are RISC-V. The S3's GUI arm is
@@ -101,7 +101,7 @@ jobs:
       - name: Build the riscv GUI artifacts
         run: bash tools/release_targets.sh out c6-watch c5-cyd
       # #574: STAGE only. Publishing is the publish job's, after every build job has succeeded.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with: { name: riscv-gui-artifacts, path: out/, if-no-files-found: error, retention-days: 3 }
   s3-target:
     name: "xtensa artifacts (s3-cyd: fleet + gui)"
@@ -110,7 +110,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Install espup + the esp toolchain (fresh, uncached — xtensa-spike.yml's proven recipe)
         run: |
           set -euo pipefail
@@ -141,7 +141,7 @@ jobs:
           . "$HOME/export-esp.sh"
           bash tools/release_targets.sh out s3-cyd
       # #574: STAGE only. Publishing is the publish job's, after every build job has succeeded.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with: { name: s3-artifact, path: out/, if-no-files-found: error, retention-days: 3 }
   publish:
     # #574: ONE publisher. The three build jobs used to each `gh release upload nightly out/* --clobber`
@@ -166,8 +166,8 @@ jobs:
     permissions:
       contents: write        # gh release upload / asset delete: this job only
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with: { path: staged }       # one subdirectory per staged set
       - name: Publish one complete set, SHA256SUMS last
         env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
