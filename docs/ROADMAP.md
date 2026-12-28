@@ -490,7 +490,8 @@ a Bard-inclusive `stack-paint` peak.
 firmware TTL/attention/priority residual. The persistent-screen herald shipped.
 
 #### smol-227
-**Weather on glass.** Implemented in PR #250, which is held for a hardware train.
+**Weather on glass.** Parked: PR #250 was closed unmerged on 2026-12-27.
+The code is on branch `feat/227-weather` and needs a rebase and a new gate.
 
 #### smol-152
 **Web emulator** running smol's real game code in the browser (WASM + canvas OLED). Stage 1 of 3.
@@ -536,7 +537,8 @@ on a build host. Until then the release runbook (116af96) is the manual path.
 (#207, deferred for it); the promiscuous-mode gap is covered by an ESP-IDF sniffer PoC.
 
 #### smol-199
-**NuttX POSIX playground on a bench C3 supermini.** Build-verified, flash-unverified; draft PR #209.
+**NuttX POSIX playground on a bench C3 supermini.** Build-verified, flash-unverified.
+Parked: PR #209 was closed unmerged on 2026-12-27; the notes are on branch `docs/199-nuttx-prep`.
 **(blocked on hardware: a spare bench C3)**
 
 ---
