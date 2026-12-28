@@ -39,30 +39,6 @@ cards:
         icon: mdi:wifi-sync
 
   - type: entities
-    title: id7 · Dominion (gateway)
-    show_header_toggle: false
-    entities:
-      - type: section
-        label: Network
-      - entity: input_select.smol_7_network
-        name: WiFi network
-      - entity: sensor.smol_7_network
-        name: Active (net=slot:state)
-        icon: mdi:wifi-check
-      - type: section
-        label: Broker override
-      - entity: input_text.smol_7_broker
-        name: Broker ip[:port] (empty = baked)
-      - entity: sensor.smol_7_broker_state
-        name: Broker state
-      - type: section
-        label: OTA host override
-      - entity: input_text.smol_7_ota_host
-        name: Extra OTA host ip (empty = slot)
-      - entity: sensor.smol_7_ota_host_state
-        name: OTA host state
-
-  - type: entities
     title: id8 · Nexus
     show_header_toggle: false
     entities:
@@ -84,28 +60,4 @@ cards:
       - entity: input_text.smol_8_ota_host
         name: Extra OTA host ip (empty = slot)
       - entity: sensor.smol_8_ota_host_state
-        name: OTA host state
-
-  - type: entities
-    title: id9 · Herald
-    show_header_toggle: false
-    entities:
-      - type: section
-        label: Network
-      - entity: input_select.smol_9_network
-        name: WiFi network
-      - entity: sensor.smol_9_network
-        name: Active (net=slot:state)
-        icon: mdi:wifi-check
-      - type: section
-        label: Broker override
-      - entity: input_text.smol_9_broker
-        name: Broker ip[:port] (empty = baked)
-      - entity: sensor.smol_9_broker_state
-        name: Broker state
-      - type: section
-        label: OTA host override
-      - entity: input_text.smol_9_ota_host
-        name: Extra OTA host ip (empty = slot)
-      - entity: sensor.smol_9_ota_host_state
         name: OTA host state

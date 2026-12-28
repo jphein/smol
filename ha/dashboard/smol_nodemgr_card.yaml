@@ -42,30 +42,6 @@ cards:
         icon: mdi:send-check
 
   - type: entities
-    title: id7 · Dominion (gateway)
-    show_header_toggle: false
-    entities:
-      - entity: sensor.smol_7_status
-        name: Status
-        icon: mdi:access-point
-      - type: section
-        label: Default screen
-      - entity: input_select.smol_7_screen
-        name: Screen
-      - entity: input_select.smol_7_page
-        name: Page (Batt only)
-      - entity: input_button.smol_7_apply
-        name: Apply to id7
-        icon: mdi:send
-      - entity: input_button.smol_7_reset
-        name: Reset to board default
-        icon: mdi:backup-restore
-      - type: divider
-      - entity: sensor.smol_7_config
-        name: Commanded config (retained)
-        icon: mdi:cog
-
-  - type: entities
     title: id8 · Nexus
     show_header_toggle: false
     entities:
@@ -86,29 +62,5 @@ cards:
         icon: mdi:backup-restore
       - type: divider
       - entity: sensor.smol_8_config
-        name: Commanded config (retained)
-        icon: mdi:cog
-
-  - type: entities
-    title: id9 · Herald
-    show_header_toggle: false
-    entities:
-      - entity: sensor.smol_9_status
-        name: Status
-        icon: mdi:access-point
-      - type: section
-        label: Default screen
-      - entity: input_select.smol_9_screen
-        name: Screen
-      - entity: input_select.smol_9_page
-        name: Page (Batt only)
-      - entity: input_button.smol_9_apply
-        name: Apply to id9
-        icon: mdi:send
-      - entity: input_button.smol_9_reset
-        name: Reset to board default
-        icon: mdi:backup-restore
-      - type: divider
-      - entity: sensor.smol_9_config
         name: Commanded config (retained)
         icon: mdi:cog
