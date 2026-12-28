@@ -58,6 +58,10 @@ updates:
       # un-mergeable piecemeal PRs; revisit when the next egui major lands.
       - dependency-name: "eframe"
       - dependency-name: "egui*"
+      # bevy (rust/viz/observatory only): every 0.x release is breaking, and 0.14 -> 0.20 (#626) does
+      # not compile: the scene still uses Camera2dBundle and BloomSettings. Migrate it by hand in one
+      # PR, with a look at the picture, then drop this line.
+      - dependency-name: "bevy"
 
   # ---- GitHub Actions (.github/workflows) ---------------------------------
   - package-ecosystem: "github-actions"
