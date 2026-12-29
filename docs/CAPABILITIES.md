@@ -275,7 +275,7 @@ acceptance test.**
 |---|---|
 | **s3-cyd** (parent #398) | #476 fleet audio path · #477 audio-out first listen · #478 audio-in phase 2 · #479 battery ADC reader · #480 the `[IMU]` log (fixed upstream `ae80072`; boot-log confirmation on id162 pending) · #481 light sleep · #482 backlight dimming · #483 Cast mirror blank · #484 the xtensa high-water instrument |
 | **c5-cyd** (parent #388) | #485 measured `ChipBudget` row · #486 scope the unproven peripherals · #487 the placeholder layout constants · #488 bracket the unwitnessed surface |
-| **GUI flavors** (parent #473) | #489 board proof of the signed HTTP OTA path (code landed, verdict host-tested) · #490 the 8 unhandled CFG keys · #491 no status-LED driver · #492 HA discovery parity · #493 Cast default-off + unverified · #494 no mesh multiplayer · #495 mesh-OTA unproven on all three |
+| **GUI flavors** (parent #473) | #610 board proof of the signed HTTP OTA path (code landed in #489, verdict host-tested) · #490 the 8 unhandled CFG keys · #491 no status-LED driver · #492 HA discovery parity · #493 Cast default-off + unverified · #494 no mesh multiplayer · #495 mesh-OTA unproven on all three |
 | **Cross-cutting** | #496 the missing `SHA256SUMS` · #497 the stale Bard-budget claims · #498 the partial typed-child HA split (docket D11) |
 | **Already tracked** (no new issue) | #473 custom screens on GUI flavors · #278 ELECT follow · #190 group-MAC enforce · #237 peer-sourced mesh-OTA · #399 Zigbee · #347 Bard extraction · #413 per-target packaging · #472 Update-entity downgrade · #22 BLE (closed; revisit gated on #335) |
 
