@@ -1,12 +1,12 @@
 {
   "name": "smol",
   "description": "A fingertip game console, a self-updating ESP-NOW mesh, and a 260K-parameter transformer writing children's stories \u2014 one no_std Rust firmware on an ESP32-C3.",
-  "version": "Joined Crucible \u00b7 546b64d",
-  "hash": "546b64d",
+  "version": "Flux Jig \u00b7 6785d01",
+  "hash": "6785d01",
   "branch": "main",
   "dirty": false,
-  "built": "2027-01-01T22:22:06Z",
+  "built": "2027-01-01T22:32:20Z",
   "realm": "forge",
   "repo": "https://github.com/jphein/smol",
-  "commit_url": "https://github.com/jphein/smol/commit/546b64d"
+  "commit_url": "https://github.com/jphein/smol/commit/6785d01"
 }
