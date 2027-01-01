@@ -1,0 +1,1225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>smol · a platform that fits in 400 KB</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%23070b0c'/><g fill='%237df9ff'><rect x='3' y='7' width='2' height='2'/><rect x='5' y='7' width='2' height='2'/><rect x='7' y='7' width='2' height='2'/><rect x='7' y='5' width='2' height='2'/><rect x='9' y='5' width='2' height='2'/></g><rect x='11' y='9' width='2' height='2' fill='%23ffb454'/></svg>" />
+<meta name="theme-color" content="#070b0c" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#e9efee" media="(prefers-color-scheme: light)" />
+<meta name="description" content="smol is a no_std Rust platform for cheap ESP32 boards: one binary, a static plugin registry behind a single button, and apps that range from a clock to a 260K-parameter transformer. Signed mesh OTA, gateway election and remote config come with it. Six boards, four chip families." />
+<!-- Open Graph / Twitter — so a shared link renders as a card, not a bare URL.
+     og:url and og:image MUST stay absolute: crawlers do not resolve relative paths.
+     The card is a real 1200×630 raster (crawlers reject SVG); its source and the
+     regeneration command live in assets/og-card.html. If you change the image,
+     re-check that the declared width/height below still match the file. -->
+<link rel="canonical" href="https://jphein.github.io/smol/" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="smol" />
+<meta property="og:url" content="https://jphein.github.io/smol/" />
+<meta property="og:title" content="smol — one binary, many apps, many chips" />
+<meta property="og:description" content="One no_std Rust binary. A static plugin registry behind one button. Apps from a clock to a transformer that writes stories on-device. Signed firmware over the mesh — even to the WiFi-less nodes. Six boards across four chip families." />
+<meta property="og:image" content="https://jphein.github.io/smol/assets/og-card.png" />
+<meta property="og:image:secure_url" content="https://jphein.github.io/smol/assets/og-card.png" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="The smol wordmark beside a scaled-up 72×40 OLED showing a story the board wrote itself: “Once upon a time, there was a little owl named Jack. Jack loved to play with his toys.” — at 202 ms per token." />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="smol — one binary, many apps, many chips" />
+<meta name="twitter:description" content="One binary, many apps, many chips: a no_std Rust platform for $1–$3 ESP32 boards, with signed mesh OTA and every knob reconfigurable from Home Assistant without a reflash." />
+<meta name="twitter:image" content="https://jphein.github.io/smol/assets/og-card.png" />
+<!-- self-hosted webfonts (no Google-Fonts CDN → no visitor-IP disclosure); see fonts/fonts.css -->
+<link rel="stylesheet" href="fonts/fonts.css" />
+<style>
+:root{
+  --bg:#070b0c; --bg2:#0a1113; --panel:#0d1719; --panel2:#122024;
+  --ink:#e4f3f4; --dim:#7d9498; --faint:#4a5f63;
+  --line:rgba(125,249,255,.12); --line2:rgba(125,249,255,.06);
+  --glow:#7df9ff; --glow-soft:rgba(125,249,255,.35);
+  --amber:#ffb454; --lime:#b6ff5b; --red:#ff5d6c;
+  --pixel:"Silkscreen",monospace; --mono:"JetBrains Mono",ui-monospace,monospace; --sans:"Sora",system-ui,sans-serif;
+  --maxw:1180px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0; background:var(--bg); color:var(--ink);
+  font-family:var(--sans); font-weight:300; line-height:1.6;
+  -webkit-font-smoothing:antialiased; overflow-x:hidden;
+  background-image:
+    radial-gradient(900px 500px at 72% -8%, rgba(125,249,255,.10), transparent 60%),
+    radial-gradient(700px 600px at 8% 108%, rgba(255,180,84,.06), transparent 55%),
+    radial-gradient(circle at center, rgba(125,249,255,.05) 1px, transparent 1.4px);
+  background-size:auto,auto,26px 26px;
+  background-attachment:fixed;
+}
+/* film grain */
+body::after{
+  content:""; position:fixed; inset:0; pointer-events:none; z-index:9998; opacity:.045; mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:var(--maxw);margin:0 auto;padding:0 26px}
+.mono{font-family:var(--mono)}
+.kicker{font-family:var(--mono);font-size:.72rem;letter-spacing:.28em;text-transform:uppercase;color:var(--glow);font-weight:500}
+
+/* ---------- top bar ---------- */
+header{position:sticky;top:0;z-index:100;backdrop-filter:blur(12px);
+  background:linear-gradient(to bottom,rgba(7,11,12,.9),rgba(7,11,12,.55));
+  border-bottom:1px solid var(--line2)}
+.bar{display:flex;align-items:center;justify-content:space-between;height:60px}
+.brand{font-family:var(--pixel);font-size:1.3rem;color:var(--ink);letter-spacing:.02em;display:flex;align-items:center;gap:.15em}
+.brand .dot{color:var(--glow);text-shadow:0 0 12px var(--glow-soft)}
+.brand .cursor{width:.5em;height:1.05em;background:var(--glow);display:inline-block;margin-left:.15em;box-shadow:0 0 10px var(--glow-soft);animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+nav{display:flex;gap:26px;font-family:var(--mono);font-size:.8rem;color:var(--dim)}
+nav a{position:relative;transition:color .2s}
+nav a:hover{color:var(--glow)}
+nav a::after{content:"";position:absolute;left:0;right:100%;bottom:-6px;height:1px;background:var(--glow);transition:right .25s;box-shadow:0 0 8px var(--glow-soft)}
+nav a:hover::after{right:0}
+.live{font-family:var(--mono);font-size:.72rem;color:var(--dim);display:flex;align-items:center;gap:8px}
+.live .led{width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.live.on .led{background:var(--lime);box-shadow:0 0 10px var(--lime);animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media(max-width:760px){nav{display:none}}
+
+/* ---------- hero ---------- */
+.hero{position:relative;padding:78px 0 40px}
+.hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center}
+@media(max-width:900px){.hero-grid{grid-template-columns:1fr;gap:44px}}
+.h1{font-family:var(--sans);font-weight:800;font-size:clamp(2.5rem,6vw,4.4rem);line-height:.98;letter-spacing:-.02em;margin:20px 0 0}
+.h1 em{font-style:normal;color:var(--glow);text-shadow:0 0 30px var(--glow-soft)}
+.lead{font-size:1.12rem;color:var(--dim);max-width:34ch;margin:22px 0 0}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+.chip{font-family:var(--mono);font-size:.72rem;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:7px 13px;background:rgba(125,249,255,.03)}
+.chip b{color:var(--glow);font-weight:700}
+
+/* ---------- device ---------- */
+.stage{display:flex;flex-direction:column;align-items:center;gap:16px}
+.device{
+  position:relative;width:min(430px,92%);aspect-ratio:1/.94;border-radius:26px;
+  background:linear-gradient(160deg,#13232700,#0c181b);
+  background-color:#0e1c1f;
+  border:1px solid rgba(125,249,255,.14);
+  box-shadow:0 40px 90px -30px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.05),0 0 60px -20px var(--glow-soft);
+  padding:26px 24px 22px;display:flex;flex-direction:column;
+}
+.device::before{content:"";position:absolute;inset:9px;border-radius:18px;border:1px solid rgba(255,255,255,.03);pointer-events:none}
+.screwrow{position:absolute;left:16px;right:16px;display:flex;justify-content:space-between;pointer-events:none}
+.screwrow.top{top:14px}.screwrow.bot{bottom:14px}
+.screw{width:7px;height:7px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#2a3d41,#0a1416);box-shadow:inset 0 0 2px #000}
+.silk{display:flex;justify-content:space-between;align-items:center;font-family:var(--pixel);font-size:.5rem;color:#3f565a;letter-spacing:.05em;margin-bottom:12px}
+.silk .ant{letter-spacing:-2px;color:#4a6165}
+.pwr{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--lime);box-shadow:0 0 8px var(--lime);animation:pulse 2s ease-in-out infinite;margin-right:5px;vertical-align:middle}
+/* the OLED */
+.bezel{background:#05090a;border-radius:9px;padding:11px;border:1px solid rgba(0,0,0,.6);box-shadow:inset 0 0 24px rgba(0,0,0,.9)}
+.screen-shell{position:relative;border-radius:4px;overflow:hidden;background:#02100f;box-shadow:0 0 26px -4px var(--glow-soft),inset 0 0 40px rgba(0,0,0,.6)}
+/* ---- every display on this page is the same physical part ----
+   72x40, 1-bit. Draw at 1:1 (see oled.js) and let the browser scale with NEAREST
+   NEIGHBOUR, so one device pixel stays one hard-edged square. `pixelated` is
+   load-bearing, not decorative: without it the browser smooths the upscale and
+   invents the greys a 1-bit panel cannot emit.
+   The glow is a `filter` on the scaled element — i.e. OUTSIDE the glass, the way
+   real phosphor bleeds into the bezel. Never a text-shadow on pixels inside it. */
+canvas#oled,.oled-px{display:block;width:100%;height:auto;aspect-ratio:72/40;
+  image-rendering:pixelated;image-rendering:crisp-edges;
+  filter:drop-shadow(0 0 3px var(--glow-soft)) drop-shadow(0 0 9px rgba(125,249,255,.22))}
+.scanlines{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px);mix-blend-mode:multiply;opacity:.5}
+.glassglare{position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,.06),transparent 40%)}
+/* controls on the shell */
+.pad{display:flex;justify-content:space-between;align-items:center;margin-top:18px}
+.dpad{position:relative;width:74px;height:74px}
+.dbtn{position:absolute;width:24px;height:24px;background:#16272b;border:1px solid rgba(125,249,255,.12);color:var(--dim);
+  display:grid;place-items:center;font-size:.6rem;cursor:pointer;transition:.12s;border-radius:5px}
+.dbtn:hover{color:var(--glow);border-color:var(--glow);box-shadow:0 0 10px -2px var(--glow-soft)}
+.dbtn:active,.dbtn.hit{background:var(--glow);color:#04211f}
+.dbtn.up{top:0;left:25px}.dbtn.dn{bottom:0;left:25px}.dbtn.lf{left:0;top:25px}.dbtn.rt{right:0;top:25px}
+.abtn{display:flex;gap:12px}
+.rbtn{width:42px;height:42px;border-radius:50%;background:#16272b;border:1px solid rgba(125,249,255,.12);
+  font-family:var(--pixel);font-size:.7rem;color:var(--dim);cursor:pointer;transition:.12s;display:grid;place-items:center}
+.rbtn:hover{color:var(--glow);border-color:var(--glow);box-shadow:0 0 12px -2px var(--glow-soft)}
+.rbtn:active,.rbtn.hit{background:var(--amber);color:#241400;border-color:var(--amber);box-shadow:0 0 14px -2px var(--amber)}
+.hint{font-family:var(--mono);font-size:.72rem;color:var(--faint);text-align:center}
+.hint b{color:var(--dim)}
+
+/* ---------- share row ---------- */
+.share{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}
+/* element selectors, so the markup carries no classes; `font:...inherit` is what
+   stops the <button> rendering in the UA font next to the <a>s. */
+.share a,.share button{display:inline-flex;align-items:center;gap:9px;padding:11px 16px;
+  border-radius:11px;border:1px solid var(--line);background:var(--panel);color:var(--ink);
+  font:500 .82rem/1 var(--mono);letter-spacing:.02em;cursor:pointer;transition:.16s}
+.share a:hover,.share button:hover{border-color:var(--glow);color:var(--glow);
+  box-shadow:0 0 18px -6px var(--glow-soft)}
+/* monochrome + currentColor on purpose: brand colours would fight the phosphor palette */
+.share svg{width:16px;height:16px;fill:currentColor;flex:none}
+.share-sub{font-family:var(--mono);font-size:.72rem;line-height:1.6;color:var(--faint);margin-top:16px;max-width:70ch}
+.share-sub em{color:var(--dim);font-style:normal}
+
+/* ---------- the bard (02) ---------- */
+.bard-grid{display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);gap:44px;align-items:start}
+.bard-stage{display:flex;flex-direction:column;gap:14px;position:sticky;top:88px}
+.bard-device{
+  border-radius:20px;background:linear-gradient(160deg,#13232700,#0c181b);background-color:#0e1c1f;
+  border:1px solid rgba(125,249,255,.14);padding:20px 20px 14px;
+  box-shadow:0 40px 90px -34px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.05),0 0 60px -22px var(--glow-soft);
+}
+.bard-bezel{background:#05090a;border-radius:9px;padding:10px;border:1px solid rgba(0,0,0,.6);
+  box-shadow:inset 0 0 24px rgba(0,0,0,.9)}
+.bard-screen{position:relative;border-radius:4px;overflow:hidden;background:#02100f;aspect-ratio:72/40;
+  box-shadow:0 0 26px -4px var(--glow-soft),inset 0 0 40px rgba(0,0,0,.6)}
+.bard-plate{display:flex;justify-content:space-between;align-items:baseline;margin-top:13px;
+  font-family:var(--mono);font-size:.62rem;color:var(--faint);letter-spacing:.06em}
+.bard-quill{color:var(--amber)}
+.bard-hint{font-family:var(--mono);font-size:.7rem;line-height:1.55;color:var(--faint);text-align:center}
+.bard-hint b{color:var(--dim)}
+.bard-story h3{font-size:clamp(1.15rem,2.1vw,1.5rem);font-weight:700;letter-spacing:-.015em;margin:10px 0 12px}
+.bard-story p{margin-bottom:14px}
+.bard-story code{font-family:var(--mono);font-size:.86em;color:var(--glow);
+  background:rgba(125,249,255,.07);padding:1px 5px;border-radius:4px}
+/* 2×2, not auto-fit: four items in a 3-track grid leaves a visible hole */
+.bard-nums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;
+  background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:20px 0}
+.bard-nums div{background:var(--panel);padding:14px 15px;display:flex;flex-direction:column;gap:3px}
+.bard-nums b{font-family:var(--mono);font-size:1.02rem;font-weight:700;color:var(--glow)}
+.bard-nums span{font-size:.72rem;line-height:1.4;color:var(--dim)}
+.bard-status{font-size:.86rem;line-height:1.65;padding:14px 16px;border-radius:12px;
+  background:var(--panel2);border:1px solid var(--line)}
+.bard-status a{color:var(--glow)}
+.bard-note{font-size:.82rem;line-height:1.6;color:var(--dim);border-left:2px solid var(--amber);
+  padding-left:14px;margin-bottom:0}
+@media (max-width:900px){
+  .bard-grid{grid-template-columns:1fr;gap:30px}
+  .bard-stage{position:static;max-width:430px;margin:0 auto}
+}
+
+/* ---------- sections ---------- */
+section{padding:64px 0;border-top:1px solid var(--line2);position:relative}
+.sec-head{margin-bottom:38px;max-width:56ch}
+.sec-head h2{font-size:clamp(1.7rem,3.4vw,2.5rem);font-weight:800;letter-spacing:-.02em;margin:12px 0 10px}
+.sec-head p{color:var(--dim);margin:0}
+.reveal{opacity:0;transform:translateY(22px)}
+.reveal.in{opacity:1;transform:none;transition:opacity .7s cubic-bezier(.2,.7,.2,1),transform .7s cubic-bezier(.2,.7,.2,1)}
+
+/* vitals grid */
+.specs{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media(max-width:820px){.specs{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:520px){.specs{grid-template-columns:1fr}}
+.spec{border:1px solid var(--line);border-radius:14px;padding:20px;background:linear-gradient(180deg,var(--panel),var(--bg2));position:relative;overflow:hidden;transition:.25s}
+.spec:hover{border-color:var(--glow);box-shadow:0 0 40px -22px var(--glow-soft);transform:translateY(-2px)}
+.spec .lbl{font-family:var(--mono);font-size:.68rem;letter-spacing:.2em;text-transform:uppercase;color:var(--faint)}
+.spec .val{font-family:var(--mono);font-size:1.02rem;color:var(--ink);margin-top:8px;font-weight:500}
+.spec .n{position:absolute;top:14px;right:16px;font-family:var(--pixel);font-size:.6rem;color:var(--line)}
+
+/* game + controls two col */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:44px}
+@media(max-width:820px){.two{grid-template-columns:1fr;gap:34px}}
+.body p{color:var(--dim)}
+.body b{color:var(--ink);font-weight:600}
+ul.feat{list-style:none;padding:0;margin:16px 0 0;font-family:var(--mono);font-size:.88rem}
+ul.feat li{padding:9px 0 9px 26px;position:relative;color:var(--dim);border-bottom:1px dashed var(--line2)}
+ul.feat li::before{content:"▚";position:absolute;left:0;color:var(--glow)}
+.keycap{font-family:var(--mono);font-size:.74rem;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:2px 8px;color:var(--ink);background:var(--panel2)}
+.maps{display:flex;flex-direction:column;gap:12px;margin-top:8px}
+.map{display:flex;align-items:center;gap:14px;font-family:var(--mono);font-size:.86rem;color:var(--dim)}
+
+/* mission control */
+.mc{display:grid;grid-template-columns:1.25fr 1fr;gap:20px}
+@media(max-width:820px){.mc{grid-template-columns:1fr}}
+.panel{border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,var(--panel),var(--bg2));padding:22px}
+.panel h3{font-family:var(--mono);font-size:.78rem;letter-spacing:.2em;text-transform:uppercase;color:var(--dim);margin:0 0 16px;display:flex;align-items:center;justify-content:space-between}
+.panel h3 .cnt{color:var(--glow)}
+.trow{display:flex;align-items:center;gap:13px;padding:11px 0;border-bottom:1px dashed var(--line2)}
+.trow:last-child{border-bottom:0}
+.tled{width:9px;height:9px;border-radius:50%;background:var(--faint);flex:none;position:relative}
+.tled.active{background:var(--amber);box-shadow:0 0 10px var(--amber);animation:pulse 1.3s ease-in-out infinite}
+.tled.done{background:var(--lime);box-shadow:0 0 8px var(--lime)}
+.tled.failed{background:var(--red);box-shadow:0 0 8px var(--red)}
+.tled.pending{background:var(--faint)}
+.ttl{flex:1;font-size:.9rem;color:var(--ink)}
+.trow.done .ttl{color:var(--dim);text-decoration:line-through;text-decoration-color:var(--faint)}
+.town{font-family:var(--mono);font-size:.66rem;color:var(--faint);border:1px solid var(--line2);border-radius:5px;padding:2px 7px;white-space:nowrap}
+.agent{display:flex;gap:13px;padding:13px 0;border-bottom:1px dashed var(--line2);align-items:flex-start}
+.agent:last-child{border-bottom:0}
+.aglyph{font-size:1.1rem;color:var(--glow);width:22px;text-align:center;flex:none;margin-top:1px}
+.aname{font-family:var(--mono);font-size:.82rem;font-weight:700;color:var(--ink);letter-spacing:.04em}
+.arole{font-size:.82rem;color:var(--dim)}
+.astat{font-family:var(--mono);font-size:.62rem;letter-spacing:.14em;text-transform:uppercase;padding:2px 8px;border-radius:999px;white-space:nowrap;flex:none}
+.astat.done{color:var(--lime);border:1px solid rgba(182,255,91,.3)}
+.astat.active{color:var(--amber);border:1px solid rgba(255,180,84,.35);animation:pulse 1.6s ease-in-out infinite}
+.astat.pending{color:var(--faint);border:1px solid var(--line2)}
+.upd{font-family:var(--mono);font-size:.66rem;color:var(--faint);margin-top:14px;text-align:right}
+
+/* roadmap */
+.road .body{max-width:70ch}
+.road ul{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:700px){.road ul{grid-template-columns:1fr}}
+.road li{font-family:var(--sans);color:var(--dim);border:1px solid var(--line2);border-radius:12px;padding:14px 16px;background:rgba(125,249,255,.02)}
+.road li b{color:var(--glow);font-weight:600;display:block;font-size:.78rem;font-family:var(--mono);letter-spacing:.05em;margin-bottom:4px}
+
+/* pocket watch renders */
+.pw{display:grid;grid-template-columns:1.4fr 1fr;gap:16px;margin-bottom:16px}
+@media(max-width:760px){.pw{grid-template-columns:1fr}}
+.pw figure{margin:0;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:radial-gradient(120% 120% at 50% 0%,rgba(125,249,255,.06),var(--bg2));position:relative}
+.pw img{display:block;width:100%;height:auto}
+.pw figcaption{font-family:var(--mono);font-size:.7rem;color:var(--dim);padding:9px 12px;border-top:1px solid var(--line2);background:rgba(7,11,12,.5)}
+.pw-hero{display:flex;flex-direction:column}
+.pw-hero img{flex:1;object-fit:cover}
+.pw-side{display:grid;grid-template-rows:1fr 1fr;gap:16px}
+.pw-side figure{display:flex;flex-direction:column}.pw-side img{flex:1;object-fit:cover}
+.pw-strip{display:flex;flex-wrap:wrap;gap:10px}
+.pw-spec{flex:1;min-width:120px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:linear-gradient(180deg,var(--panel),var(--bg2));display:flex;flex-direction:column;gap:3px;transition:.2s}
+.pw-spec .lbl{font-family:var(--mono);font-size:.62rem;letter-spacing:.18em;text-transform:uppercase;color:var(--faint)}
+.pw-spec .val{font-family:var(--mono);font-size:.92rem;color:var(--ink)}
+.pw-dl{text-decoration:none}.pw-dl:hover{border-color:var(--glow);box-shadow:0 0 22px -8px var(--glow-soft)}.pw-dl .val{color:var(--glow)}
+/* apps / modes gallery */
+.apps-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
+.app-card{border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,var(--panel),var(--bg2));overflow:hidden;transition:.22s;display:flex;flex-direction:column;text-decoration:none}
+.app-card:hover{border-color:var(--glow);box-shadow:0 0 40px -18px var(--glow-soft);transform:translateY(-3px)}
+.app-screen{aspect-ratio:72/40;background:#02100f;position:relative;border-bottom:1px solid var(--line2);box-shadow:inset 0 0 30px rgba(0,0,0,.55)}
+.app-screen svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.app-screen::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px);mix-blend-mode:multiply;opacity:.5;pointer-events:none}
+.app-body{padding:13px 15px 15px;display:flex;flex-direction:column;gap:6px;flex:1}
+.app-name{font-family:var(--mono);font-weight:700;font-size:.9rem;color:var(--ink);display:flex;justify-content:space-between;align-items:center;gap:8px}
+.app-badge{font-family:var(--mono);font-size:.56rem;letter-spacing:.1em;text-transform:uppercase;padding:2px 7px;border-radius:999px;white-space:nowrap;flex:none}
+.app-badge.on{color:var(--lime);border:1px solid rgba(182,255,91,.35)}
+.app-badge.wip{color:var(--amber);border:1px solid rgba(255,180,84,.35)}
+.app-badge.plan{color:var(--faint);border:1px solid var(--line2)}
+.app-desc{font-size:.82rem;color:var(--dim);flex:1;line-height:1.45}
+.app-tags{font-family:var(--mono);font-size:.66rem;color:var(--glow);opacity:.85}
+/* treasure powers */
+.powers-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(252px,1fr));gap:16px}
+.pcard{position:relative;border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,var(--panel),var(--bg2));padding:20px 20px 16px;overflow:hidden;transition:.22s}
+.pcard:hover{border-color:var(--acc,var(--glow));box-shadow:0 0 48px -20px var(--acc,var(--glow-soft));transform:translateY(-3px)}
+.pcard::before{content:"";position:absolute;top:0;bottom:0;left:0;width:3px;background:var(--acc,var(--glow));opacity:.55}
+.pcard .pglyph{font-size:1.8rem;line-height:1;color:var(--acc,var(--glow));text-shadow:0 0 20px var(--acc,var(--glow-soft))}
+.pcard .pname{font-family:var(--pixel);font-size:.92rem;color:var(--ink);margin-top:12px;letter-spacing:.02em}
+.pcard .ptype{font-family:var(--mono);font-size:.6rem;letter-spacing:.22em;text-transform:uppercase;color:var(--acc,var(--glow));margin-top:6px}
+.pcard .pdesc{font-size:.86rem;color:var(--dim);line-height:1.5;margin-top:11px}
+.pcard .pmeta{font-family:var(--mono);font-size:.63rem;color:var(--faint);margin-top:13px;border-top:1px dashed var(--line2);padding-top:9px;display:flex;justify-content:space-between;gap:10px}
+.pcard .pmeta b{color:var(--dim);font-weight:500}
+.powers-note{font-family:var(--mono);font-size:.72rem;color:var(--faint);margin-top:22px;text-align:center}
+/* footer */
+footer{padding:50px 0 80px;border-top:1px solid var(--line2);color:var(--faint);font-family:var(--mono);font-size:.78rem;display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px}
+footer a{color:var(--dim)}footer a:hover{color:var(--glow)}
+/* Build stamp. `.ver.known` is the only state that gets ink — an unknown or unreachable
+   version stays deliberately quiet rather than dressing itself up as a real one. */
+.ver{color:var(--faint)}
+.ver.known{color:var(--dim)}
+.ver.known a{color:var(--dim);border-bottom:1px dotted var(--line)}
+.ver.known a:hover{color:var(--glow);border-bottom-color:var(--glow)}
+
+/* ---------- WYSIWYG dock ---------- */
+[data-edit]{border-radius:6px;transition:box-shadow .2s,background .2s;outline:none}
+body.editing [data-edit]{box-shadow:0 0 0 1px var(--line);cursor:text}
+body.editing [data-edit]:hover{box-shadow:0 0 0 1px var(--glow)}
+body.editing [data-edit]:focus{box-shadow:0 0 0 1.5px var(--glow),0 0 22px -6px var(--glow-soft);background:rgba(125,249,255,.04)}
+body.editing [data-edit]::before{content:"✎ "attr(data-edit);position:absolute;transform:translateY(-1.4em);font-family:var(--mono);font-size:.58rem;color:var(--glow);opacity:0;letter-spacing:.1em}
+body.editing [data-edit]:hover::before{opacity:.7}
+.dock{position:fixed;right:22px;bottom:22px;z-index:9999;display:flex;flex-direction:column;align-items:flex-end;gap:10px;font-family:var(--mono)}
+.toolbar{display:flex;gap:6px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:7px;opacity:0;transform:translateY(8px) scale(.97);pointer-events:none;transition:.2s;box-shadow:0 20px 50px -20px #000}
+body.editing .toolbar{opacity:1;transform:none;pointer-events:auto}
+.tb{width:32px;height:32px;border-radius:8px;background:transparent;border:1px solid transparent;color:var(--dim);cursor:pointer;font-family:var(--mono);font-size:.82rem;transition:.15s}
+.tb:hover{color:var(--glow);border-color:var(--line);background:rgba(125,249,255,.05)}
+.tb b{font-weight:800}.tb i{font-style:italic}
+.dockmain{display:flex;gap:8px;align-items:center}
+.btn{font-family:var(--mono);font-size:.78rem;font-weight:500;border-radius:11px;padding:11px 15px;cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--ink);transition:.18s;display:flex;align-items:center;gap:8px}
+.btn:hover{border-color:var(--glow);box-shadow:0 0 22px -8px var(--glow-soft)}
+.btn.primary{background:var(--glow);color:#04211f;border-color:var(--glow);font-weight:700}
+.btn.primary:hover{box-shadow:0 0 26px -6px var(--glow-soft)}
+.btn.primary[disabled]{opacity:.4;cursor:default;box-shadow:none}
+.btn .kbd{font-size:.62rem;opacity:.6}
+.toggle .sw{width:30px;height:16px;border-radius:999px;background:#243b3f;position:relative;transition:.2s}
+.toggle .sw::after{content:"";position:absolute;width:12px;height:12px;border-radius:50%;background:var(--dim);top:2px;left:2px;transition:.2s}
+.toggle.on .sw{background:var(--glow)}
+.toggle.on .sw::after{left:16px;background:#04211f}
+/* toast */
+.toast{position:fixed;left:50%;bottom:30px;transform:translate(-50%,20px);z-index:10000;background:var(--panel2);border:1px solid var(--glow);
+  color:var(--ink);font-family:var(--mono);font-size:.8rem;padding:11px 18px;border-radius:12px;opacity:0;pointer-events:none;transition:.3s;box-shadow:0 0 30px -8px var(--glow-soft)}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.err{border-color:var(--red);box-shadow:0 0 30px -8px var(--red)}
+/* ===================== GAMES (consolidated) ===================== */
+.games-intro{max-width:62ch}
+.ws{display:grid;grid-template-columns:1.02fr .98fr;gap:40px;align-items:start;margin-top:6px}
+@media(max-width:900px){.ws{grid-template-columns:1fr;gap:30px}}
+.ws-media{display:flex;flex-direction:column;gap:16px}
+.ws-tag{display:flex;align-items:center;gap:12px;font-family:var(--mono);font-size:.66rem;letter-spacing:.18em;text-transform:uppercase;color:var(--glow)}
+.ws-tag .pill{border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:rgba(125,249,255,.05)}
+.ws-live{display:inline-flex;align-items:center;gap:7px;color:var(--lime);margin-left:auto}
+.ws-live i{width:7px;height:7px;border-radius:50%;background:var(--lime);box-shadow:0 0 9px var(--lime);animation:pulse 1.6s ease-in-out infinite}
+/* The deliberate opposite of .ws-live, for panels that are DRAWN rather than fed.
+   Same slot, same 7px dot — but hollow and unlit, and it never pulses. A lit LED
+   on this page is a promise that something is being measured; anything hand-authored
+   has to wear the unlit one, or the badge is decoration pretending to be telemetry. */
+.ws-mock{display:inline-flex;align-items:center;gap:7px;color:var(--faint);margin-left:auto}
+.ws-mock::before{content:"";width:7px;height:7px;border-radius:50%;border:1px solid currentColor;flex:none}
+.ws-stage{background:#05090a;border-radius:12px;padding:12px;border:1px solid var(--line);box-shadow:inset 0 0 26px rgba(0,0,0,.7),0 0 50px -26px var(--glow-soft)}
+.ws-screen{position:relative;border-radius:5px;overflow:hidden;background:#02100f;box-shadow:inset 0 0 40px rgba(0,0,0,.6)}
+.ws-screen svg{display:block;width:100%;height:auto}
+/* This graphic is a DIAGRAM of the 256² world, not a panel render — it deliberately
+   shows two peers ~200 cells apart, which 72×40 px cannot hold. It used to wear
+   scanlines and a bezel with no label, so it read as a screenshot. Labelled now, and
+   paired with an actual 72×40 render below it so the difference is shown, not claimed. */
+.ws-diagram-tag{font-family:var(--mono);font-size:.66rem;letter-spacing:.06em;color:var(--faint);
+  margin:0 2px 8px;text-transform:uppercase}
+.ws-diagram-tag b{color:var(--amber);font-weight:500}
+.ws-glass{margin-top:14px;padding-top:14px;border-top:1px solid var(--line2);
+  display:flex;flex-direction:column;gap:8px}
+.ws-glass-lbl{font-family:var(--mono);font-size:.66rem;letter-spacing:.06em;color:var(--faint);
+  text-transform:uppercase}
+.ws-glass canvas{max-width:300px}
+.ws-screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.24) 0 1px,transparent 1px 3px);mix-blend-mode:multiply;opacity:.5}
+.ws-cap{font-family:var(--mono);font-size:.7rem;color:var(--faint);text-align:center;margin-top:2px}
+.ws-treasure{animation:blink 1.15s steps(1) infinite;transform-origin:center}
+.ws-peer{animation:wsfade 4.6s ease-in-out infinite}
+.ws-peer.b{animation-delay:2.3s}
+@keyframes wsfade{0%,100%{opacity:.4}46%{opacity:1}}
+.ws-board{border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,var(--panel),var(--bg2));padding:15px 16px}
+.lb-head{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:.66rem;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin-bottom:12px}
+.lb-row{display:grid;grid-template-columns:auto 1fr 66px auto;align-items:center;gap:11px;padding:8px 0;border-bottom:1px dashed var(--line2)}
+.lb-row:last-child{border-bottom:0}
+.lb-rank{font-family:var(--pixel);font-size:.72rem;color:var(--faint);width:16px;text-align:center}
+.lb-name{font-family:var(--mono);font-size:.82rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lb-bar{height:6px;border-radius:3px;background:rgba(125,249,255,.08);overflow:hidden}
+.lb-bar i{display:block;height:100%;background:var(--glow);opacity:.55;box-shadow:0 0 10px -1px var(--glow-soft)}
+.lb-len{font-family:var(--mono);font-size:.78rem;color:var(--dim);text-align:right}
+.lb-row.top .lb-rank{color:var(--amber)}
+.lb-row.top .lb-name{color:var(--ink)}
+.lb-row.top .lb-bar i{background:var(--amber);opacity:.85;box-shadow:0 0 12px -1px var(--amber);animation:lbpulse 2.4s ease-in-out infinite}
+@keyframes lbpulse{50%{opacity:.5}}
+.lb-row.me .lb-name,.lb-row.me .lb-rank{color:var(--glow)}
+.ws-story h3{font-size:clamp(1.5rem,3vw,2rem);font-weight:800;letter-spacing:-.02em;margin:8px 0 12px;line-height:1.06}
+.ws-story p{color:var(--dim);margin:0 0 14px}
+.ws-status{font-family:var(--mono);font-size:.74rem;color:var(--faint);border-left:2px solid var(--glow);padding:4px 0 4px 12px;margin:0 0 22px}
+.ws-status b{color:var(--lime);font-weight:500}
+.how{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+.how li{position:relative;padding:1px 0 1px 40px;font-size:.92rem;color:var(--dim);line-height:1.55;min-height:26px}
+.how li b{color:var(--ink);font-weight:600}
+.how li i{position:absolute;left:0;top:0;width:26px;height:26px;border-radius:8px;border:1px solid var(--line);background:rgba(125,249,255,.04);color:var(--glow);font-family:var(--pixel);font-size:.66rem;font-style:normal;display:grid;place-items:center}
+.g-sub{margin:58px 0 24px;max-width:58ch}
+.g-sub h3{font-size:clamp(1.4rem,2.6vw,1.9rem);font-weight:800;letter-spacing:-.02em;margin:10px 0 8px}
+.g-sub p{color:var(--dim);margin:0}
+.ctrls{margin-top:22px;border:1px solid var(--line2);border-radius:12px;padding:14px 16px;background:rgba(125,249,255,.02);display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px}
+.ctrls-lbl{font-family:var(--mono);font-size:.72rem;color:var(--glow)}
+.ctrls-maps{display:flex;flex-wrap:wrap;gap:9px 18px;font-family:var(--mono);font-size:.8rem;color:var(--dim)}
+.ctrls-maps span{display:inline-flex;align-items:center;gap:7px}
+#games a:focus-visible{outline:2px solid var(--glow);outline-offset:3px;border-radius:12px}
+
+/* ===================== capability matrix ===================== */
+/* One wide table. It scrolls inside its OWN container — the page body must never
+   scroll sideways (body has overflow-x:hidden), and the first column is sticky so a
+   row label stays readable while the board columns slide past. */
+.capwrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--panel);
+  -webkit-overflow-scrolling:touch}
+table.cap{border-collapse:separate;border-spacing:0;min-width:940px;width:100%;
+  font-family:var(--mono);font-size:.76rem;line-height:1.5}
+table.cap th,table.cap td{padding:9px 11px;text-align:left;vertical-align:top;
+  border-bottom:1px solid var(--line2)}
+table.cap thead th{position:sticky;top:0;z-index:2;background:var(--panel2);color:var(--glow);
+  font-weight:600;letter-spacing:.06em;text-transform:uppercase;font-size:.68rem;
+  border-bottom:1px solid var(--line);white-space:nowrap}
+table.cap tbody th{position:sticky;left:0;z-index:1;background:var(--panel);color:var(--ink);
+  font-weight:500;min-width:190px;border-right:1px solid var(--line)}
+table.cap thead th:first-child{z-index:3;left:0;background:var(--panel2)}
+table.cap tbody tr:hover th,table.cap tbody tr:hover td{background:var(--panel2)}
+table.cap td{color:var(--dim)}
+table.cap td .ic{color:var(--ink);font-size:.92rem;margin-right:.35em}
+table.cap tbody tr:last-child th,table.cap tbody tr:last-child td{border-bottom:0}
+table.cap tr.grp th{background:var(--bg2);color:var(--glow);text-transform:uppercase;
+  letter-spacing:.16em;font-size:.65rem;border-right:0}
+.caplegend{display:flex;flex-wrap:wrap;gap:8px 20px;font-family:var(--mono);font-size:.74rem;
+  color:var(--dim);margin:0 0 16px}
+.caplegend b{color:var(--ink);font-weight:600}
+@media(max-width:700px){table.cap tbody th{min-width:150px}}
+
+/* ===================== light theme ===================== */
+@media (prefers-color-scheme: light){
+  :root{
+    --bg:#e9efee; --bg2:#dde7e6; --panel:#f7fbfa; --panel2:#e8f1f0;
+    --ink:#0a1a1c; --dim:#41595d; --faint:#7f989b;
+    --line:rgba(7,104,116,.22); --line2:rgba(7,104,116,.10);
+    --glow:#06697a; --glow-soft:rgba(7,120,134,.30);
+    --amber:#a75e06; --lime:#3c860f; --red:#cc3444;
+  }
+  body{background-image:
+    radial-gradient(900px 500px at 72% -8%, rgba(7,120,134,.10), transparent 60%),
+    radial-gradient(700px 600px at 8% 108%, rgba(167,94,6,.07), transparent 55%),
+    radial-gradient(circle at center, rgba(7,104,116,.06) 1px, transparent 1.4px);}
+  body::after{opacity:.028}
+  header{background:linear-gradient(to bottom,rgba(233,239,238,.92),rgba(233,239,238,.6))}
+  .lb-bar{background:rgba(7,104,116,.10)}
+}
+/* ===================== reduced motion (a11y) ===================== */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap bar">
+    <div class="brand">smol<span class="dot">▚</span><span class="cursor"></span></div>
+    <nav> <a href="#platform">platform</a><a href="#targets">targets</a><a href="#matrix">matrix</a><a href="#vitals">vitals</a><a href="#bard">the bard</a><a href="#games">games</a><a href="#builds">apps</a><a href="#surface">config</a><a href="#fleet">fleet</a><a href="#get">get it</a><a href="#mission">mission control</a><a href="#roadmap">roadmap</a><a href="#research">research</a><a href="#influences">influences</a><a href="#case">case</a> </nav>
+    <div class="live" id="live"><span class="led"></span><span id="liveTxt">connecting…</span></div>
+  </div>
+</header>
+
+<!-- HERO -->
+<div class="hero"><div class="wrap hero-grid">
+  <div class="reveal in">
+    <!-- was "· Bluetooth": true only of the Arduino Block Digger build (Bluepad32).
+         Native BLE was refuted on hardware for the Rust fleet (#22), so the hero
+         should not imply it. Matches the OG card's kicker. -->
+    <span class="kicker">ESP32-C3 · 72×40 OLED · no_std Rust</span>
+    <!-- Visitors read content.json, NOT these defaults (app.js overwrites any data-edit
+         key present there). Kept in step on purpose so the two don't contradict. -->
+    <h1 class="h1" data-edit="hero.title">One binary. Many apps. <em>Many chips.</em></h1>
+    <p class="lead" data-edit="hero.sub">smol is a <b>platform</b> for very small computers. One <b>no_std</b> Rust binary carries a whole registry of apps — a clock, a mesh-wide multiplayer snake, a roster radar, a living creature, and a 260K-parameter transformer that writes children’s stories with no WiFi and no cloud — and you move between them with the one button the board has. Underneath, the fleet services come free with the platform: boards find each other over ESP-NOW with no router in the middle, elect a gateway, publish themselves into Home Assistant, take every setting back from it without a reflash, and update themselves with signed firmware over the air — even the WiFi-less ones, over the mesh. It started on a $3 chip. Today it is <b>five targets across four chip families</b> — RISC-V and Xtensa, a 72×40 monochrome OLED and a 2.8″ colour touchscreen, all speaking one wire format to each other.</p>
+    <div class="chips">
+      <span class="chip">RISC-V <b>160MHz</b></span>
+      <span class="chip"><b>72×40</b> 1-bit OLED</span>
+      <span class="chip">BT <b>5 LE</b></span>
+      <span class="chip"><b>4MB</b> flash</span>
+    </div>
+  </div>
+  <div class="stage reveal in">
+    <div class="device">
+      <div class="screwrow top"><span class="screw"></span><span class="screw"></span></div>
+      <div class="screwrow bot"><span class="screw"></span><span class="screw"></span></div>
+      <div class="silk"><span><span class="pwr"></span>ESP32-C3 SUPERMINI</span><span class="ant">〰〰 smol v0.1</span></div>
+      <div class="bezel"><div class="screen-shell">
+        <canvas id="oled" width="576" height="320"></canvas>
+        <div class="scanlines"></div><div class="glassglare"></div>
+      </div></div>
+      <div class="pad">
+        <div class="dpad">
+          <div class="dbtn up" data-k="up">▲</div><div class="dbtn dn" data-k="down">▼</div>
+          <div class="dbtn lf" data-k="left">◀</div><div class="dbtn rt" data-k="right">▶</div>
+        </div>
+        <div class="abtn">
+          <div class="rbtn" data-k="dig">A</div><div class="rbtn" data-k="place">B</div>
+        </div>
+      </div>
+    </div>
+    <div class="hint">It plays games too — this is Block Digger's <b>real render logic</b>, live in
+      your browser. <b>▲▼◀▶</b> move · <b>A</b> dig · <b>B</b> place<br>
+      <a href="#bard" style="color:var(--glow)">↓ or watch it write a story</a></div>
+  </div>
+</div></div>
+
+<!-- PLATFORM -->
+<section id="platform"><div class="wrap">
+<div class="sec-head reveal">
+<span class="kicker">01 &mdash; The platform</span>
+<h2>One binary carries all of it.</h2>
+<p data-edit="platform.intro">smol is not an app with some features bolted on; it is a small platform, and everything else on this page is something running <em>on</em> it. Across the whole fleet there is <b>one firmware source</b>, and for any given board <b>one image</b> &mdash; the chip and the tier are chosen together, per build. Inside it, every screen is a <b>plugin</b> — its own state struct implementing one trait — and a single table wires them into the menu you reach with the board&rsquo;s one button. There is no allocator, no <span class="mono">Box&lt;dyn&gt;</span>, no vtable, and no dynamic loading: the whole registry is resolved when the binary is built, so a plugin costs you flash and nothing else. Which plugins are present is a <b>build tier</b>, not a runtime setting &mdash; and the tiers stack, so the cheapest board and the fleet gateway run the same code paths with a different slice compiled in.</p>
+</div>
+<div class="specs reveal">
+<div class="spec"><span class="n">&#9671;</span><div class="lbl">Static dispatch</div><div class="val">Enum-delegation: one centralized <span class="mono">match</span> hands each hook to the live plugin. Every call inlines &mdash; no vtables, no function pointers.</div></div>
+<div class="spec"><span class="n">&#9671;</span><div class="lbl">A union, not a sum</div><div class="val">Only one screen is ever live, so the active plugin&rsquo;s state is a tagged union sized to the largest variant &mdash; less RAM than keeping every app&rsquo;s state side by side.</div></div>
+<div class="spec"><span class="n">&#9671;</span><div class="lbl">The menu builds itself</div><div class="val">A <span class="mono">&amp;&#39;static [AppDesc]</span> table is the registry. Add a variant, a module and a row &mdash; the BOOT-button menu picks it up.</div></div>
+<div class="spec"><span class="n">&#9671;</span><div class="lbl">Hardware is borrowed</div><div class="val">One display, one radio, one sensor block, handed to a plugin per call. A plugin never owns the hardware, so two apps can never fight over it.</div></div>
+<div class="spec"><span class="n">&#9671;</span><div class="lbl">Tiers, not toggles</div><div class="val"><span class="mono">default</span> is the clock and the games with no radio at all; <span class="mono">wifi</span> adds the network and the whole OTA stack; <span class="mono">espnow</span> adds the mesh. Each tier contains the one below it.</div></div>
+<div class="spec"><span class="n">&#9671;</span><div class="lbl">A very small core</div><div class="val">Boot, an always-on mesh background block, and a dispatch core of about a dozen lines. Everything a person actually looks at is a plugin.</div></div>
+</div>
+</div></section>
+
+<!-- TARGETS -->
+<section id="targets"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">02 &mdash; The targets</span>
+    <h2>One fleet, many kinds of silicon.</h2>
+    <p data-edit="targets.intro">smol began as one binary on one $3 chip. The roster is now <b>five targets across four chip families</b>, and the folder <span class="mono">targets/</span> <em>is</em> the roster — one directory per board, each carrying a manifest that declares its chip, its firmware flavour and whether it produces a download. Adding a folder adds a target; there is no second list anywhere. Badges are honest, and the distinctions behind them are the ones that have cost us time: 🟢 <b>glass-verified</b> — a human watched it work · 🟡 <b>mesh-proven</b> — heard on the mesh, but the fleet firmware only <em>compiles</em> for it, which is a real claim and a much weaker one than <em>builds</em>.</p>
+  </div>
+  <div class="specs reveal">
+    <div class="spec"><span class="n">🟢</span><div class="lbl">ESP32-C3 · 0.42″ OLED</div><div class="val"><b>c3-oled</b> — the original console: games, the Bard, the Familiar. The fleet's heart, $2.76. The only chip whose stack floor comes from a measured on-hardware peak.</div></div>
+    <div class="spec"><span class="n">🟢</span><div class="lbl">ESP32-C3 SuperMini</div><div class="val"><b>c3</b> — the $1 headless node. Literally the same image as the OLED board; the display simply isn't answered at boot.</div></div>
+    <div class="spec"><span class="n">🟢</span><div class="lbl">ESP32-S3 · 2.8″ touch</div><div class="val"><b>s3-cyd</b> — the first Xtensa board, and the only one running <em>both</em> firmwares. Glass-verified 2026-08-26: boots, paints, takes touch, meshes, and reaches NTP + MQTT + Home Assistant — and took a firmware update over the air the same day, the first cross-architecture OTA in smol's history &mdash; by WiFi self-fetch, not a mesh receive (#518). CI still can't compile Xtensa; the release job provisions the toolchain itself.</div></div>
+    <div class="spec"><span class="n">🟢</span><div class="lbl">ESP32-C6 Watch</div><div class="val"><b>c6-watch</b> — a full touch smartwatch on the same SMOLv1 wire format, shipping from <a href="https://github.com/jphein/esp32c6-watch" target="_blank">its own repo</a> and living here as a full-history subtree. Live on the mesh as ids 122/236.</div></div>
+    <div class="spec"><span class="n">🟡</span><div class="lbl">ESP32-C5 CYD</div><div class="val"><b>c5-cyd</b> — 2.8″ touch, dual-band Wi-Fi 6 + 802.15.4. The first non-C3 silicon ever heard on the mesh (peer 176, 2026-08-24). Its <em>fleet</em> firmware is checks-only — no measured memory budget yet, so no linked image — but its GUI flavour does have a download.</div></div>
+  </div>
+</div></section>
+
+<!-- CAPABILITY MATRIX -->
+<section id="matrix"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">03 &mdash; The matrix</span>
+    <h2>Which board does what.</h2>
+    <p data-edit="matrix.intro">Five boards, four chip families, two firmwares &mdash; so &ldquo;does smol do X?&rdquo; has stopped having one answer. This is the short version; the full matrix lives in <a href="https://github.com/jphein/smol/blob/main/docs/CAPABILITIES.md" target="_blank">docs/CAPABILITIES.md</a>, where all 69 rows carry a reason on every cell that isn&rsquo;t green. Three things worth knowing before you read it. <b>Parity is judged per flavour</b>, not per board: the <em>fleet</em> firmware and the touch <em>GUI</em> firmware are genuinely different machines, and the S3 runs both &mdash; so it gets two columns. <b>The GUI flavours are a superset of the plain node</b>, which is JP&rsquo;s ruling and not our inference: every fleet feature is in scope on a touch board too, so a fleet feature the GUI firmware hasn&rsquo;t implemented yet is a gap with an issue number against it, never &ldquo;not applicable.&rdquo; And <b>a red cell never means &ldquo;not done&rdquo;</b> &mdash; it means the hardware cannot: the $1 board has no screen because none is fitted, and the watch has no Bluetooth earbuds because that silicon has no ISO link layer at all, a question closed forensically rather than deferred. <b>Every amber cell links the issue that closes it, and the cell is that issue&rsquo;s acceptance test.</b></p>
+  </div>
+  <div class="caplegend reveal">
+    <span><b>✅</b> integrated</span><span><b>🔶</b> partial</span>
+    <span><b>🛠</b> hardware allows it, firmware doesn&rsquo;t yet</span>
+    <span><b>❌</b> the hardware cannot</span><span><b>📋</b> planned</span><span><b>&mdash;</b> n/a to this flavour</span>
+  </div>
+  <div class="capwrap reveal">
+  <table class="cap">
+    <thead><tr><th>capability</th><th>c3</th><th>c3-oled</th><th>s3 &middot; fleet</th><th>s3 &middot; GUI</th><th>c6 &middot; GUI</th><th>c5 &middot; GUI</th></tr></thead>
+    <tbody>
+      <tr class="grp"><th colspan="7">mesh &amp; fleet services</th></tr>
+      <tr><th>SMOLv1 mesh membership</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span>first non-C3 on the mesh</td></tr>
+      <tr><th>Crown election / gateway</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">🔶</span>observe-only <a href="https://github.com/jphein/smol/issues/278" target="_blank">#278</a></td><td><span class="ic">🔶</span>observe-only</td><td><span class="ic">🔶</span> <a href="https://github.com/jphein/smol/issues/488" target="_blank">#488</a></td></tr>
+      <tr><th>WiFi + NTP + MQTT → Home Assistant</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">🔶</span>HA dark for now <a href="https://github.com/jphein/smol/issues/488" target="_blank">#488</a></td></tr>
+      <tr><th>HA discovery + Update entity</th><td><span class="ic">✅</span>no <span class="mono">_soc</span> yet <a href="https://github.com/jphein/smol/issues/498" target="_blank">#498</a></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">🛠</span>own topics <a href="https://github.com/jphein/smol/issues/492" target="_blank">#492</a></td><td><span class="ic">🛠</span>own topics <a href="https://github.com/jphein/smol/issues/492" target="_blank">#492</a></td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/492" target="_blank">#492</a></td></tr>
+      <tr><th>Keyed config, no reflash</th><td><span class="ic">✅</span>11 keys</td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">🛠</span>only S/U/R <a href="https://github.com/jphein/smol/issues/490" target="_blank">#490</a></td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/490" target="_blank">#490</a></td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/490" target="_blank">#490</a></td></tr>
+      <tr><th>Custom screens</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">🛠</span>not rendering <a href="https://github.com/jphein/smol/issues/473" target="_blank">#473</a></td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/473" target="_blank">#473</a></td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/473" target="_blank">#473</a></td></tr>
+      <tr class="grp"><th colspan="7">over-the-air updates</th></tr>
+      <tr><th>Mesh-OTA receive</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">🔶</span>the 345→1405 roll was a WiFi self-fetch, not a mesh receive (<a href="https://github.com/jphein/smol/issues/518" target="_blank">#518</a>)</td><td><span class="ic">🔶</span>compiled <a href="https://github.com/jphein/smol/issues/495" target="_blank">#495</a></td><td><span class="ic">🔶</span>unproven on the C6 <a href="https://github.com/jphein/smol/issues/495" target="_blank">#495</a></td><td><span class="ic">🔶</span> <a href="https://github.com/jphein/smol/issues/495" target="_blank">#495</a></td></tr>
+      <tr><th>Mesh-OTA relay / serve</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">🔶</span>client only</td><td><span class="ic">🔶</span> <a href="https://github.com/jphein/smol/issues/495" target="_blank">#495</a></td><td><span class="ic">🔶</span> <a href="https://github.com/jphein/smol/issues/495" target="_blank">#495</a></td><td><span class="ic">🔶</span> <a href="https://github.com/jphein/smol/issues/495" target="_blank">#495</a></td></tr>
+      <tr><th>HTTP / push OTA</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span>zero-touch</td><td><span class="ic">🔶</span> <a href="https://github.com/jphein/smol/issues/488" target="_blank">#488</a></td></tr>
+      <tr><th>Ed25519 signed-image verify</th><td><span class="ic">✅</span>both paths</td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">🔶</span>mesh yes, HTTP no <a href="https://github.com/jphein/smol/issues/489" target="_blank">#489</a></td><td><span class="ic">🛠</span>build-monotonicity only <a href="https://github.com/jphein/smol/issues/489" target="_blank">#489</a></td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/489" target="_blank">#489</a></td></tr>
+      <tr class="grp"><th colspan="7">display, input, output</th></tr>
+      <tr><th>Display</th><td><span class="ic">❌</span>no panel fitted</td><td><span class="ic">✅</span>SSD1306 72×40</td><td><span class="ic">✅</span>ILI9341V, 4× scaled</td><td><span class="ic">✅</span>ILI9341V</td><td><span class="ic">✅</span>CO5300 AMOLED</td><td><span class="ic">✅</span>ST7789</td></tr>
+      <tr><th>Touch</th><td><span class="ic">❌</span>none fitted</td><td><span class="ic">❌</span></td><td><span class="ic">🛠</span>no fleet driver</td><td><span class="ic">✅</span>FT6336U</td><td><span class="ic">✅</span>FT3168</td><td><span class="ic">🔶</span>XPT2046, poll-only</td></tr>
+      <tr><th>Status LED</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span>WS2812 over RMT</td><td><span class="ic">🛠</span>pin only <a href="https://github.com/jphein/smol/issues/491" target="_blank">#491</a></td><td><span class="ic">❌</span>none fitted</td><td><span class="ic">🛠</span>pin only <a href="https://github.com/jphein/smol/issues/491" target="_blank">#491</a></td></tr>
+      <tr><th>smol Cast → WLED matrix</th><td><span class="ic">🔶</span></td><td><span class="ic">✅</span></td><td><span class="ic">🔶</span>mirror blank <a href="https://github.com/jphein/smol/issues/483" target="_blank">#483</a></td><td><span class="ic">🔶</span>default-off <a href="https://github.com/jphein/smol/issues/493" target="_blank">#493</a></td><td><span class="ic">🔶</span> <a href="https://github.com/jphein/smol/issues/493" target="_blank">#493</a></td><td><span class="ic">🔶</span> <a href="https://github.com/jphein/smol/issues/493" target="_blank">#493</a></td></tr>
+      <tr class="grp"><th colspan="7">apps, sensors, power</th></tr>
+      <tr><th>Mesh Snake (head-to-head)</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/494" target="_blank">#494</a></td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/494" target="_blank">#494</a></td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/494" target="_blank">#494</a></td></tr>
+      <tr><th>The Bard (on-device transformer)</th><td><span class="ic">🔶</span>on glass, off-fleet — 6,720 B short <a href="https://github.com/jphein/smol/issues/497" target="_blank">#497</a></td><td><span class="ic">🔶</span>same</td><td><span class="ic">🔶</span>14,400 B short <a href="https://github.com/jphein/smol/issues/497" target="_blank">#497</a></td><td><span class="ic">🔶</span>opt-in</td><td><span class="ic">🔶</span>30,480 B short <a href="https://github.com/jphein/smol/issues/497" target="_blank">#497</a></td><td><span class="ic">🔶</span></td></tr>
+      <tr><th>Audio out</th><td><span class="ic">❌</span>no codec</td><td><span class="ic">❌</span></td><td><span class="ic">🛠</span>codec ACKs, no path <a href="https://github.com/jphein/smol/issues/476" target="_blank">#476</a></td><td><span class="ic">🔶</span>acoustic proof pending <a href="https://github.com/jphein/smol/issues/477" target="_blank">#477</a></td><td><span class="ic">✅</span></td><td><span class="ic">🛠</span>header un-scoped <a href="https://github.com/jphein/smol/issues/486" target="_blank">#486</a></td></tr>
+      <tr><th>Audio in / voice</th><td><span class="ic">❌</span></td><td><span class="ic">❌</span></td><td><span class="ic">🛠</span>mic fitted <a href="https://github.com/jphein/smol/issues/476" target="_blank">#476</a></td><td><span class="ic">📋</span>phase 2 <a href="https://github.com/jphein/smol/issues/478" target="_blank">#478</a></td><td><span class="ic">✅</span>ES7210 + speech-to-text</td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/486" target="_blank">#486</a></td></tr>
+      <tr><th>Battery %</th><td><span class="ic">❌</span></td><td><span class="ic">❌</span></td><td><span class="ic">🛠</span>ADC fitted, unread <a href="https://github.com/jphein/smol/issues/479" target="_blank">#479</a></td><td><span class="ic">🛠</span>declared, no reader <a href="https://github.com/jphein/smol/issues/479" target="_blank">#479</a></td><td><span class="ic">✅</span>AXP2101</td><td><span class="ic">🛠</span> <a href="https://github.com/jphein/smol/issues/486" target="_blank">#486</a></td></tr>
+      <tr><th>Motion sensor · die temperature</th><td><span class="ic">❌</span>·<span class="ic">✅</span></td><td><span class="ic">❌</span>·<span class="ic">✅</span></td><td><span class="ic">❌</span>·<span class="ic">❌</span>no S3 TSENS</td><td><span class="ic">❌</span>·<span class="ic">❌</span></td><td><span class="ic">✅</span>·<span class="ic">✅</span></td><td><span class="ic">❌</span>·<span class="ic">❌</span></td></tr>
+      <tr class="grp"><th colspan="7">radios</th></tr>
+      <tr><th>802.15.4 (Zigbee / Thread)</th><td><span class="ic">❌</span>no radio</td><td><span class="ic">❌</span></td><td><span class="ic">❌</span>no radio</td><td><span class="ic">❌</span></td><td><span class="ic">📋</span>mutually exclusive with ESP-NOW</td><td><span class="ic">📋</span>back-burnered <a href="https://github.com/jphein/smol/issues/399" target="_blank">#399</a></td></tr>
+      <tr><th>Bluetooth LE</th><td><span class="ic">🔶</span>silicon has it; refuted in practice</td><td><span class="ic">🔶</span></td><td><span class="ic">🔶</span>not built</td><td><span class="ic">🔶</span></td><td><span class="ic">✅</span>GATT server</td><td><span class="ic">🔶</span></td></tr>
+      <tr class="grp"><th colspan="7">build &amp; release</th></tr>
+      <tr><th>CI builds a linked image</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">🛠</span>no Xtensa toolchain on runners <a href="https://github.com/jphein/smol/issues/413" target="_blank">#413</a></td><td><span class="ic">🛠</span></td><td><span class="ic">🛠</span>needs a wider ROM region</td><td><span class="ic">🛠</span>no measured budget row <a href="https://github.com/jphein/smol/issues/485" target="_blank">#485</a></td></tr>
+      <tr><th>Published download</th><td><span class="ic">✅</span></td><td><span class="ic">✅</span>by design: use the c3 image</td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td><td><span class="ic">✅</span></td></tr>
+      <tr><th>Stack-floor provenance</th><td><span class="ic">✅</span>derived from a measured peak</td><td><span class="ic">✅</span>same</td><td><span class="ic">🔶</span>observed-sufficient <a href="https://github.com/jphein/smol/issues/484" target="_blank">#484</a></td><td><span class="ic">🔶</span> <a href="https://github.com/jphein/smol/issues/484" target="_blank">#484</a></td><td><span class="ic">🔶</span>a boot assert, not a measurement</td><td><span class="ic">🛠</span>none of its own <a href="https://github.com/jphein/smol/issues/485" target="_blank">#485</a></td></tr>
+    </tbody>
+  </table>
+  </div>
+</div></section>
+
+<!-- VITALS -->
+<section id="vitals"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">04 &mdash; Vitals</span>
+    <h2>Read straight off the silicon.</h2>
+    <p data-edit="vitals.intro">Every number below was pulled from the chip over USB with esptool — not a datasheet guess. This is exactly what we're working with.</p>
+    <p class="mono" style="font-size:.78rem;margin-top:10px"><a href="https://www.aliexpress.us/item/3256807156068355.html" target="_blank" style="color:var(--glow)">▚ the exact board — ESP32-C3 SuperMini + 0.42″ OLED on AliExpress ↗</a></p>
+  </div>
+  <div class="specs reveal">
+    <div class="spec"><span class="n">01</span><div class="lbl">Processor</div><div class="val" data-edit="spec.cpu">RISC-V · single core · 160 MHz</div></div>
+    <div class="spec"><span class="n">02</span><div class="lbl">Memory</div><div class="val" data-edit="spec.ram">~400 KB SRAM · no PSRAM</div></div>
+    <div class="spec"><span class="n">03</span><div class="lbl">Flash</div><div class="val" data-edit="spec.flash">4 MB embedded (XMC)</div></div>
+    <div class="spec"><span class="n">04</span><div class="lbl">Radio</div><div class="val" data-edit="spec.radio">Wi-Fi + Bluetooth 5 LE</div></div>
+    <div class="spec"><span class="n">05</span><div class="lbl">Display</div><div class="val" data-edit="spec.display">0.42″ SSD1306 · 72×40 · 1-bit</div></div>
+    <div class="spec"><span class="n">06</span><div class="lbl">Link</div><div class="val" data-edit="spec.link">USB Serial/JTAG · /dev/ttyACM0</div></div>
+  </div>
+</div></section>
+
+<!-- THE BARD -->
+<section id="bard"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">05 &mdash; The Bard</span>
+    <h2>The board writes you a story.</h2>
+    <p data-edit="bard.intro">The Bard is the app that proves the platform: it is a plugin like any other, it shows up in the same one-button menu as the clock, and it is the reason the rest of this page is not a toy claim. Press the button and a <b>real transformer</b> starts composing — 260,000 parameters, int8, from the same llama2.c/TinyStories lineage the big toy models come from — on a chip with <b>400 KB of RAM and no floating-point unit</b>. The weights never load: the model is <b>executed in place from flash</b>, memory-mapped, so all 283 KB of it costs zero bytes of RAM. There is <b>no WiFi, no cloud and no gateway</b> in the loop — a board alone in a drawer can tell a tale. Every node gets its own protagonist, so id8 tells owl stories and its neighbour tells dragon ones.</p>
+  </div>
+
+  <div class="bard-grid reveal">
+    <div class="bard-stage">
+      <div class="bard-device">
+        <div class="bard-bezel"><div class="bard-screen">
+          <canvas id="bardOled" class="oled-px" width="72" height="40"
+                  aria-label="A 72x40 OLED typing a story the board wrote"></canvas>
+          <div class="scanlines"></div><div class="glassglare"></div>
+        </div></div>
+        <div class="bard-plate">
+          <span>72×40 · SSD1306</span><span class="bard-quill">✒ composing</span>
+        </div>
+      </div>
+      <p class="bard-hint">Typing at the board's real reveal rate — <b>160 ms per character</b>,
+        the firmware's own default. About <b>five lines of fourteen characters</b> fit at once, so
+        the screen is a <b>window the story moves past</b> — not a container for the story. This
+        excerpt loops; <b>the board itself never stops</b>.</p>
+    </div>
+
+    <div class="bard-story">
+      <span class="kicker">Verified, not asserted</span>
+      <h3>It really is a transformer, and we can prove it.</h3>
+      <p>The interesting risk in a port like this is not that it crashes — it's that it runs
+        beautifully and produces subtly wrong arithmetic. So the forward pass was pinned against
+        <b>two independent implementations</b>: an int8-exact reference mirroring the accumulation
+        order, and a from-scratch fp32 one written during review. It agrees
+        <b>token-for-token, 146 of 146 ids, full text</b>. The obvious reference — upstream
+        <code>runq.c</code> — was <b>disqualified</b>: it silently drops in-dimension elements
+        128..171 of every <code>w2</code> row when the row length isn't a multiple of the group
+        size. The golden gate is therefore cross-<i>implementation</i>, not cross-port.</p>
+      <div class="bard-nums">
+        <div><b>260K</b><span>parameters, int8</span></div>
+        <div><b>283,096 B</b><span>blob, XIP from flash — 0 B of RAM</span></div>
+        <div><b>202 ms</b><span>per token on glass (274 max)</span></div>
+        <div><b>55,440 B</b><span>stack high-water — identical across 5 reports, so the endless window never creeps</span></div>
+      </div>
+      <p class="bard-status"><b>🟢 On glass</b> — a 67-token story on the bench board, then a
+        canary soak that survived a hard power-cycle from the inactive OTA slot. Set
+        <code>Bard:0</code> from Home Assistant and a node boots straight into composing.
+        <b>And it no longer ends.</b> A sliding-window rewrite (#302) removed the terminal state,
+        so a tale runs indefinitely — verified on glass: the pace was changed from 160 to
+        <b>120 ms/char mid-narration</b> from Home Assistant, without a restart, and the stack
+        high-water came back <b>byte-identical at 55,440 B across five consecutive reports</b>
+        spanning many tale boundaries. A window that reused memory imperfectly would creep; this
+        does not move at all.
+        <b>Honest edges:</b> generation in endless mode runs <b>224–274 ms/token</b> (max 281) —
+        10–35% slower than a bounded story, because attention now always spans the full window, and
+        the spread tracks whether the radio is bursting, not the model. Verified on the bench and
+        canary (id8); the fleet-wide roll rides the next release train. Endless mode is
+        <b>near-continuous compute</b>, so it is the fleet's worst-case power draw — no battery-life
+        claim is implied. · <a href="https://github.com/jphein/smol/issues/300" target="_blank">#300 ↗</a>
+        · <a href="https://github.com/jphein/smol/pull/301" target="_blank">PR #301 ↗</a>
+        · <a href="https://github.com/jphein/smol/issues/302" target="_blank">#302 ↗</a></p>
+      <p class="bard-note" data-edit="bard.note">The story on the left is not mock-up text. It is
+        the actual deterministic output of the model blob committed to this repo — regenerate it
+        yourself with <code>tools/bard_reference.py</code> and you will get the same owl, the same
+        Jack, the same toys.</p>
+    </div>
+  </div>
+</div></section>
+
+<!-- GAMES -->
+<section id="games"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">06 &mdash; Games</span>
+    <h2>A game console you can lose in your pocket.</h2>
+    <p class="games-intro" data-edit="games.intro">The games are plugins in the same registry as everything else — a fistful of them sharing the glass with a clock, a story engine and live telemetry, all in the one binary. The headline act is mesh multiplayer: a shared world every board roams at once, over an ESP-NOW mesh, no server in sight. The Block Digger up top is running its actual render logic in your browser — that's the kind of thing that fits.</p>
+  </div>
+
+  <!-- FLAGSHIP: World Snake MMO -->
+  <div class="ws reveal">
+    <div class="ws-media">
+      <div class="ws-tag"><span class="pill">◆ MMO · flagship</span><span class="ws-live"><i></i>running fleet-wide</span></div>
+      <div class="ws-stage">
+        <div class="ws-diagram-tag">◇ world map — <b>not</b> what the glass shows</div>
+        <div class="ws-screen">
+        <svg viewBox="0 0 260 150" role="img" aria-label="A viewport into World Snake's shared 256 by 256 world (illustrative names): your cyan snake near center, peer snakes Ashen Vigil and Mystic Chalice roaming in labelled by their magical names, and a treasure glinting.">
+          <defs><pattern id="wsg" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".6" fill="#0e3b39"/></pattern></defs>
+          <rect width="260" height="150" fill="#02100f"/><rect width="260" height="150" fill="url(#wsg)"/>
+          <g stroke="#7df9ff" stroke-width="1" opacity=".35" fill="none">
+            <path d="M6 16 V6 H16"/><path d="M244 6 H254 V16"/><path d="M6 134 V144 H16"/><path d="M244 144 H254 V134"/>
+          </g>
+          <text x="254" y="13" text-anchor="end" font-family="monospace" font-size="6.5" fill="#7df9ff" opacity=".7">SHARED WORLD · 256²</text>
+          <text x="8" y="144" font-family="monospace" font-size="6.5" fill="#7df9ff" opacity=".6">◇ x128 y92</text>
+          <g fill="#7df9ff">
+            <rect x="128" y="66" width="8" height="8"/><rect x="120" y="67" width="7" height="7"/><rect x="112" y="67" width="7" height="7"/><rect x="104" y="67" width="7" height="7"/><rect x="104" y="75" width="7" height="7"/><rect x="104" y="83" width="7" height="7"/><rect x="112" y="83" width="7" height="7"/>
+          </g>
+          <rect x="132" y="68" width="2.4" height="2.4" fill="#02100f"/>
+          <text x="139" y="64" font-family="monospace" font-size="7" fill="#7df9ff">you</text>
+          <rect x="150" y="52" width="5" height="5" fill="#7df9ff" opacity=".9"/>
+          <g class="ws-peer" fill="none" stroke="#7df9ff" stroke-width="1.2">
+            <rect x="26" y="34" width="6" height="6"/><rect x="33" y="34" width="6" height="6"/><rect x="40" y="34" width="6" height="6"/><rect x="47" y="34" width="6" height="6"/><rect x="47" y="41" width="6" height="6"/>
+          </g>
+          <text x="26" y="30" font-family="monospace" font-size="7" fill="#7df9ff" class="ws-peer">◈ Ashen Vigil</text>
+          <g class="ws-peer b" fill="none" stroke="#7df9ff" stroke-width="1.2">
+            <rect x="210" y="112" width="6" height="6"/><rect x="217" y="112" width="6" height="6"/><rect x="224" y="112" width="6" height="6"/><rect x="231" y="112" width="6" height="6"/>
+          </g>
+          <text x="250" y="108" text-anchor="end" font-family="monospace" font-size="7" fill="#7df9ff" class="ws-peer b">Mystic Chalice ◈</text>
+          <polygon class="ws-treasure" points="182,100 189,107 182,114 175,107" fill="#ffb454"/>
+        </svg>
+      </div>
+        <div class="ws-glass">
+          <div class="ws-glass-lbl">and this is the glass — 72×40, the window your board sees</div>
+          <canvas id="wsOled" class="oled-px" width="72" height="40"
+                  aria-label="A 72 by 40 OLED showing World Snake: your snake, a treasure, and the length readout"></canvas>
+        </div>
+</div>
+      <p class="ws-cap">one board's viewport into the shared 256×256 world — peers dead-reckoned so a dropped frame never ghosts them</p>
+      <!-- Hand-authored rows: nothing populates these (no JS touches .lb-row). It wore a
+           pulsing green "live" LED, which made a drawing look like a feed — the same trick
+           the build-status widget was pulling. Names here are ILLUSTRATIVE: board names come
+           from a pure id→name function and the naming scheme is being reworked, so no current
+           fleet name should be readable as present state. Wire it to real data or leave it
+           labelled — do not quietly relight the LED. -->
+      <div class="ws-board" aria-label="An example mesh leaderboard, ranked by length — an illustration, not live fleet data">
+        <div class="lb-head"><span>◈ mesh leaderboard</span><span class="ws-mock">example · not a live feed</span></div>
+        <div class="lb-row top"><span class="lb-rank">1</span><span class="lb-name">Ashen Vigil</span><span class="lb-bar"><i style="width:94%"></i></span><span class="lb-len">214</span></div>
+        <div class="lb-row me"><span class="lb-rank">2</span><span class="lb-name">you · Eldritch Jewel</span><span class="lb-bar"><i style="width:80%"></i></span><span class="lb-len">188</span></div>
+        <div class="lb-row"><span class="lb-rank">3</span><span class="lb-name">Mystic Chalice</span><span class="lb-bar"><i style="width:64%"></i></span><span class="lb-len">151</span></div>
+      </div>
+    </div>
+    <div class="ws-story">
+      <span class="kicker">World Snake · MMO</span>
+      <h3>One world. Every board. Over the mesh.</h3>
+      <p>A single <b>256×256</b> world that every board's snake roams at once. Your viewport scrolls with your head — <b>no walls</b>, the world wraps — and rival boards slide into view drawn by their <b>magical realm names</b>. Score is length, and length is your seat on a <b>mesh leaderboard</b> every node agrees on. It runs on <b>18-byte</b> state frames at <b>5 Hz</b>; peers are dead-reckoned between frames, so lag never turns a snake into a ghost.</p>
+      <p class="ws-status"><b>Flashed &amp; running on all three bench boards (July 2026)</b> (waves 3+4) · live N-board play is the last check · <a href="https://github.com/jphein/smol/issues/5" target="_blank" style="color:var(--glow)">issue #5 ↗</a></p>
+      <ol class="how">
+        <li><i>1</i>Tap the one button to turn — the only control the shared world asks of you.</li>
+        <li><i>2</i>Eat to grow. On the mesh, <b>length is rank</b>.</li>
+        <li><i>3</i>Peers roam into your viewport <b>by name</b> — real boards, live over ESP-NOW.</li>
+        <li><i>4</i>Grab a treasure for a timed power, then outlast the field.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- GAMES · treasure powers -->
+  <div class="g-sub reveal" id="powers">
+    <span class="kicker">Treasure Powers</span>
+    <h3>Six spells for the shared world.</h3>
+    <p data-edit="powers.intro">In World Snake, rare treasures grant a single timed power. They spawn <b>deterministically</b> — every board computes the same treasure, in the same cell, from the shared mesh clock, so nobody negotiates — and each reads in a single bit of ink. All six are <b>flashed + running on all three bench boards (July 2026)</b> (waves 3+4, phasing tested 52/52). Names are drawn from the same realm-sigil corpus that names the boards.</p>
+  </div>
+  <div class="powers-grid reveal">
+    <div class="pcard">
+      <div class="pglyph">◌</div>
+      <div class="pname">Wraith Veil</div>
+      <div class="ptype">Phantom</div>
+      <div class="pdesc">Slip between worlds. Phase through every body — yours and theirs. For a few seconds nothing can kill you, and you kill no one; your snake flickers like a half-real thing.</div>
+      <div class="pmeta"><span>tell · <b>flicker</b></span><span>~6 s</span></div>
+    </div>
+    <div class="pcard" style="--acc:var(--lime)">
+      <div class="pglyph">»</div>
+      <div class="pname">Zephyr Rune</div>
+      <div class="ptype">Haste</div>
+      <div class="pdesc">The wind takes your tail. Move half again as fast — outrun a closing coil, or run a rival down before they wake to the danger.</div>
+      <div class="pmeta"><span>tell · <b>streak</b></span><span>~5 s</span></div>
+    </div>
+    <div class="pcard">
+      <div class="pglyph">◈</div>
+      <div class="pname">Aegis Ward</div>
+      <div class="ptype">Shield</div>
+      <div class="pdesc">One killing blow turned aside. The ward drinks a single lethal hit and shatters. Spend it well — it will not come twice.</div>
+      <div class="pmeta"><span>tell · <b>halo</b></span><span>one hit</span></div>
+    </div>
+    <div class="pcard" style="--acc:var(--amber)">
+      <div class="pglyph">✦</div>
+      <div class="pname">Midas Sigil</div>
+      <div class="ptype">Golden Growth</div>
+      <div class="pdesc">Every morsel worth three. While it glows, food feeds you triple length — and on the mesh leaderboard, length is rank.</div>
+      <div class="pmeta"><span>tell · <b>sparkle</b></span><span>~8 s</span></div>
+    </div>
+    <div class="pcard">
+      <div class="pglyph">✧</div>
+      <div class="pname">Mothlight Lantern</div>
+      <div class="ptype">Reveal</div>
+      <div class="pdesc">The dark gives up its secrets. Your compass blooms with every treasure and every rival on the field, wherever they roam.</div>
+      <div class="pmeta"><span>tell · <b>HUD glow</b></span><span>~10 s</span></div>
+    </div>
+    <div class="pcard" style="--acc:var(--red)">
+      <div class="pglyph">✷</div>
+      <div class="pname">Phoenix Ember</div>
+      <div class="ptype">Rebirth</div>
+      <div class="pdesc">Death is a formality. Fall while the ember burns and you rise at once, whole — but the fire spends itself, and only saves you once.</div>
+      <div class="pmeta"><span>tell · <b>ember</b></span><span>once</span></div>
+    </div>
+  </div>
+  <p class="powers-note reveal">One power at a time · effects expire on the shared clock · a lost frame can't leave you ghosted · <a href="https://github.com/jphein/smol/blob/main/docs/mesh-snake.md" target="_blank" style="color:var(--glow)">player guide ↗</a></p>
+
+  <!-- THE LINEUP -->
+  <div class="g-sub reveal">
+    <span class="kicker">The lineup</span>
+    <h3>More to play.</h3>
+    <p>Everything below lives in the same binary — pick it from the BOOT-button menu. From the one that started it all to five games built for this exact board.</p>
+  </div>
+  <div class="apps-grid reveal">
+    <a class="app-card" href="https://github.com/jphein/smol/tree/main/blockdigger" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><g fill="#7df9ff"><rect x="6" y="27" width="60" height="6"/><rect x="6" y="33" width="60" height="5" opacity=".55"/><rect x="31" y="19" width="7" height="7"/></g><g fill="none" stroke="#7df9ff" stroke-width="1"><rect x="14" y="27" width="6" height="6"/></g><rect x="10" y="7" width="4" height="1"/><rect x="5" y="8" width="1" height="1"/><rect x="8" y="8" width="1" height="1"/><rect x="12" y="8" width="1" height="1"/><rect x="6" y="9" width="2" height="1"/><rect x="11" y="9" width="2" height="1"/><rect x="5" y="10" width="4" height="1"/><rect x="13" y="10" width="1" height="1"/><rect x="6" y="11" width="2" height="1"/><rect x="10" y="11" width="1" height="1"/><rect x="13" y="11" width="1" height="1"/><rect x="5" y="12" width="1" height="1"/><rect x="8" y="12" width="1" height="1"/><rect x="11" y="12" width="2" height="1"/></svg></div>
+      <div class="app-body"><div class="app-name">Block Digger <span class="app-badge on">flashed</span></div><div class="app-desc">Minecraft-ish dig/build on a grid. Bluetooth Stadia pad. The one that started it all.</div><div class="app-tags">#game #ble</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/tree/main/games/snake" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><g fill="#7df9ff"><rect x="18" y="18" width="4" height="4"/><rect x="22" y="18" width="4" height="4"/><rect x="26" y="18" width="4" height="4"/><rect x="30" y="18" width="4" height="4"/><rect x="34" y="18" width="4" height="4"/><rect x="34" y="22" width="4" height="4"/><rect x="34" y="26" width="4" height="4"/></g><rect x="52" y="26" width="4" height="4" fill="#7df9ff"/><rect x="4" y="4" width="4" height="1"/><rect x="7" y="5" width="1" height="1"/><rect x="6" y="6" width="1" height="1"/><rect x="6" y="7" width="1" height="1"/><rect x="5" y="8" width="1" height="1"/><rect x="5" y="9" width="1" height="1"/></svg></div>
+      <div class="app-body"><div class="app-name">Snake <span class="app-badge on">flashed</span></div><div class="app-desc">Classic Snake on the 72×40 grid. One-button steering. Ported to the Rust menu.</div><div class="app-tags">#game</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/tree/main/games/snake-2p" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><g fill="#7df9ff"><rect x="12" y="13" width="4" height="4"/><rect x="16" y="13" width="4" height="4"/><rect x="20" y="13" width="4" height="4"/><rect x="24" y="13" width="4" height="4"/></g><g fill="none" stroke="#7df9ff" stroke-width="1"><rect x="42" y="25" width="4" height="4"/><rect x="46" y="25" width="4" height="4"/><rect x="50" y="25" width="4" height="4"/><rect x="54" y="25" width="4" height="4"/></g><rect x="16" y="32" width="3" height="1"/><rect x="23" y="32" width="1" height="1"/><rect x="46" y="32" width="3" height="1"/><rect x="52" y="32" width="2" height="1"/><rect x="16" y="33" width="1" height="1"/><rect x="19" y="33" width="1" height="1"/><rect x="22" y="33" width="2" height="1"/><rect x="46" y="33" width="1" height="1"/><rect x="49" y="33" width="1" height="1"/><rect x="51" y="33" width="1" height="1"/><rect x="54" y="33" width="1" height="1"/><rect x="16" y="34" width="1" height="1"/><rect x="19" y="34" width="1" height="1"/><rect x="23" y="34" width="1" height="1"/><rect x="32" y="34" width="1" height="1"/><rect x="34" y="34" width="1" height="1"/><rect x="38" y="34" width="2" height="1"/><rect x="46" y="34" width="1" height="1"/><rect x="49" y="34" width="1" height="1"/><rect x="54" y="34" width="1" height="1"/><rect x="16" y="35" width="3" height="1"/><rect x="23" y="35" width="1" height="1"/><rect x="32" y="35" width="1" height="1"/><rect x="34" y="35" width="1" height="1"/><rect x="37" y="35" width="2" height="1"/><rect x="46" y="35" width="3" height="1"/><rect x="52" y="35" width="2" height="1"/><rect x="16" y="36" width="1" height="1"/><rect x="23" y="36" width="1" height="1"/><rect x="32" y="36" width="1" height="1"/><rect x="34" y="36" width="1" height="1"/><rect x="39" y="36" width="1" height="1"/><rect x="46" y="36" width="1" height="1"/><rect x="51" y="36" width="1" height="1"/><rect x="16" y="37" width="1" height="1"/><rect x="22" y="37" width="3" height="1"/><rect x="33" y="37" width="1" height="1"/><rect x="37" y="37" width="2" height="1"/><rect x="46" y="37" width="1" height="1"/><rect x="51" y="37" width="4" height="1"/></svg></div>
+      <div class="app-body"><div class="app-name">Mesh Snake <span class="app-badge on">flashed</span></div><div class="app-desc">Two smols, head-to-head over ESP-NOW. Verified 2-board play. Yours filled, foe outlined.</div><div class="app-tags">#game #espnow</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/tree/main/experiments/atomic14-games" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><g fill="#7df9ff"><rect x="8" y="7" width="10" height="4"/><rect x="20" y="7" width="10" height="4"/><rect x="32" y="7" width="10" height="4"/><rect x="44" y="7" width="10" height="4"/><rect x="56" y="7" width="9" height="4"/><rect x="40" y="24" width="3" height="3"/><rect x="28" y="34" width="16" height="3"/></g></svg></div>
+      <div class="app-body"><div class="app-name">atomic14 pack <span class="app-badge on">flashed</span></div><div class="app-desc">5 single-button games (Breakout, racer, Defender, jumper, Heli Cave) + menu. Built for this exact board.</div><div class="app-tags">#games</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/blob/main/docs/nes-on-c3.md" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><rect x="28" y="14" width="1" height="1"/><rect x="31" y="14" width="1" height="1"/><rect x="33" y="14" width="4" height="1"/><rect x="39" y="14" width="2" height="1"/><rect x="28" y="15" width="2" height="1"/><rect x="31" y="15" width="1" height="1"/><rect x="33" y="15" width="1" height="1"/><rect x="38" y="15" width="1" height="1"/><rect x="41" y="15" width="1" height="1"/><rect x="28" y="16" width="4" height="1"/><rect x="33" y="16" width="3" height="1"/><rect x="39" y="16" width="1" height="1"/><rect x="28" y="17" width="1" height="1"/><rect x="30" y="17" width="2" height="1"/><rect x="33" y="17" width="1" height="1"/><rect x="40" y="17" width="1" height="1"/><rect x="28" y="18" width="1" height="1"/><rect x="30" y="18" width="2" height="1"/><rect x="33" y="18" width="1" height="1"/><rect x="38" y="18" width="1" height="1"/><rect x="41" y="18" width="1" height="1"/><rect x="28" y="19" width="1" height="1"/><rect x="31" y="19" width="1" height="1"/><rect x="33" y="19" width="4" height="1"/><rect x="39" y="19" width="2" height="1"/><rect x="26" y="26" width="1" height="1"/><rect x="49" y="26" width="3" height="1"/><rect x="53" y="26" width="4" height="1"/><rect x="59" y="26" width="3" height="1"/><rect x="26" y="27" width="1" height="1"/><rect x="50" y="27" width="1" height="1"/><rect x="53" y="27" width="1" height="1"/><rect x="60" y="27" width="1" height="1"/><rect x="8" y="28" width="3" height="1"/><rect x="14" y="28" width="2" height="1"/><rect x="19" y="28" width="2" height="1"/><rect x="24" y="28" width="3" height="1"/><rect x="30" y="28" width="2" height="1"/><rect x="39" y="28" width="3" height="1"/><rect x="50" y="28" width="1" height="1"/><rect x="53" y="28" width="3" height="1"/><rect x="60" y="28" width="1" height="1"/><rect x="8" y="29" width="1" height="1"/><rect x="11" y="29" width="1" height="1"/><rect x="13" y="29" width="1" height="1"/><rect x="15" y="29" width="2" height="1"/><rect x="18" y="29" width="1" height="1"/><rect x="20" y="29" width="2" height="1"/><rect x="23" y="29" width="1" height="1"/><rect x="26" y="29" width="1" height="1"/><rect x="29" y="29" width="2" height="1"/><rect x="38" y="29" width="1" height="1"/><rect x="41" y="29" width="1" height="1"/><rect x="50" y="29" width="1" height="1"/><rect x="53" y="29" width="1" height="1"/><rect x="60" y="29" width="1" height="1"/><rect x="8" y="30" width="1" height="1"/><rect x="11" y="30" width="1" height="1"/><rect x="13" y="30" width="2" height="1"/><rect x="18" y="30" width="2" height="1"/><rect x="23" y="30" width="1" height="1"/><rect x="26" y="30" width="1" height="1"/><rect x="31" y="30" width="1" height="1"/><rect x="38" y="30" width="1" height="1"/><rect x="41" y="30" width="1" height="1"/><rect x="50" y="30" width="1" height="1"/><rect x="53" y="30" width="1" height="1"/><rect x="60" y="30" width="1" height="1"/><rect x="8" y="31" width="1" height="1"/><rect x="11" y="31" width="1" height="1"/><rect x="14" y="31" width="2" height="1"/><rect x="19" y="31" width="2" height="1"/><rect x="24" y="31" width="3" height="1"/><rect x="29" y="31" width="2" height="1"/><rect x="39" y="31" width="3" height="1"/><rect x="50" y="31" width="1" height="1"/><rect x="53" y="31" width="1" height="1"/><rect x="60" y="31" width="1" height="1"/></svg></div>
+      <div class="app-body"><div class="app-name">NES <span class="app-badge plan">planned</span></div><div class="app-desc">Emulation is possible — but needs an added ST7735 color TFT + an ESP-IDF port. Build plan in docs.</div><div class="app-tags">#emu #future</div></div>
+    </a>
+  </div>
+  <div class="ctrls reveal">
+    <span class="ctrls-lbl">Block Digger · Bluetooth Stadia pad (Bluepad32)</span>
+    <div class="ctrls-maps">
+      <span><b class="keycap">◀ ▶</b> walk</span>
+      <span><b class="keycap">▲</b> jump</span>
+      <span><b class="keycap">A</b> dig</span>
+      <span><b class="keycap">B</b> place</span>
+    </div>
+  </div>
+</div></section>
+
+<!-- APPS / MODES GALLERY -->
+<section id="builds"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">07 &mdash; Apps</span>
+    <h2>Everything else it runs.</h2>
+    <p data-edit="apps.intro">This is the rest of the registry. Every card is a plugin in the same binary, reached from the same button — no installs, no downloads, no second image. Some need no radio at all and run on a board with nothing but a battery; others are compiled in only at the mesh tier because they consume the roster. What decides is the build tier, not a setting. Each card links to its source.</p>
+  </div>
+  <div class="apps-grid reveal">
+    <a class="app-card" href="https://github.com/jphein/smol/issues/57" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><g fill="#7df9ff"><circle cx="24" cy="20" r="9" fill="none" stroke="#7df9ff" stroke-width="1.5"/><circle cx="21" cy="18" r="1.5"/><circle cx="27" cy="18" r="1.5"/><path d="M21 23 q3 2 6 0" fill="none" stroke="#7df9ff" stroke-width="1"/></g><path d="M36 16 q6 -6 12 0" fill="none" stroke="#ffb454" stroke-width="1.5" stroke-dasharray="2 2"/><path d="M45 13 l3 3 l-4 1" fill="none" stroke="#ffb454" stroke-width="1.5"/><circle cx="56" cy="20" r="6" fill="none" stroke="#7df9ff" stroke-width="1" stroke-dasharray="2 2"/><rect x="1" y="32" width="1" height="1"/><rect x="57" y="32" width="2" height="1"/><rect x="1" y="33" width="1" height="1"/><rect x="58" y="33" width="1" height="1"/><rect x="1" y="34" width="3" height="1"/><rect x="7" y="34" width="2" height="1"/><rect x="11" y="34" width="3" height="1"/><rect x="18" y="34" width="2" height="1"/><rect x="27" y="34" width="2" height="1"/><rect x="31" y="34" width="3" height="1"/><rect x="41" y="34" width="1" height="1"/><rect x="44" y="34" width="1" height="1"/><rect x="46" y="34" width="3" height="1"/><rect x="51" y="34" width="3" height="1"/><rect x="58" y="34" width="1" height="1"/><rect x="61" y="34" width="1" height="1"/><rect x="64" y="34" width="1" height="1"/><rect x="67" y="34" width="2" height="1"/><rect x="1" y="35" width="1" height="1"/><rect x="4" y="35" width="1" height="1"/><rect x="6" y="35" width="1" height="1"/><rect x="9" y="35" width="1" height="1"/><rect x="11" y="35" width="1" height="1"/><rect x="14" y="35" width="1" height="1"/><rect x="17" y="35" width="2" height="1"/><rect x="26" y="35" width="1" height="1"/><rect x="29" y="35" width="1" height="1"/><rect x="31" y="35" width="1" height="1"/><rect x="34" y="35" width="1" height="1"/><rect x="41" y="35" width="1" height="1"/><rect x="44" y="35" width="1" height="1"/><rect x="46" y="35" width="1" height="1"/><rect x="49" y="35" width="1" height="1"/><rect x="51" y="35" width="1" height="1"/><rect x="54" y="35" width="1" height="1"/><rect x="58" y="35" width="1" height="1"/><rect x="61" y="35" width="1" height="1"/><rect x="64" y="35" width="1" height="1"/><rect x="66" y="35" width="1" height="1"/><rect x="69" y="35" width="1" height="1"/><rect x="1" y="36" width="1" height="1"/><rect x="4" y="36" width="1" height="1"/><rect x="6" y="36" width="1" height="1"/><rect x="9" y="36" width="1" height="1"/><rect x="11" y="36" width="3" height="1"/><rect x="19" y="36" width="1" height="1"/><rect x="26" y="36" width="1" height="1"/><rect x="29" y="36" width="1" height="1"/><rect x="31" y="36" width="1" height="1"/><rect x="34" y="36" width="1" height="1"/><rect x="41" y="36" width="1" height="1"/><rect x="44" y="36" width="1" height="1"/><rect x="46" y="36" width="1" height="1"/><rect x="49" y="36" width="1" height="1"/><rect x="51" y="36" width="3" height="1"/><rect x="58" y="36" width="1" height="1"/><rect x="61" y="36" width="1" height="1"/><rect x="64" y="36" width="1" height="1"/><rect x="67" y="36" width="3" height="1"/><rect x="1" y="37" width="1" height="1"/><rect x="4" y="37" width="1" height="1"/><rect x="7" y="37" width="2" height="1"/><rect x="11" y="37" width="1" height="1"/><rect x="17" y="37" width="2" height="1"/><rect x="27" y="37" width="2" height="1"/><rect x="31" y="37" width="1" height="1"/><rect x="34" y="37" width="1" height="1"/><rect x="42" y="37" width="3" height="1"/><rect x="46" y="37" width="1" height="1"/><rect x="49" y="37" width="1" height="1"/><rect x="51" y="37" width="1" height="1"/><rect x="57" y="37" width="3" height="1"/><rect x="62" y="37" width="3" height="1"/><rect x="69" y="37" width="1" height="1"/><rect x="11" y="38" width="1" height="1"/><rect x="51" y="38" width="1" height="1"/><rect x="67" y="38" width="2" height="1"/></svg></div>
+      <div class="app-body"><div class="app-name">The Mesh Familiar <span class="app-badge on">on glass</span></div><div class="app-desc"><b>One creature lives on the whole fleet.</b> It inhabits a single board — mood, hunger, growth on that OLED — and <b>hops to a neighbour over the mesh when you unplug it</b>. Non-holders point a Weasley-clock arrow to wherever it is; greet, call and feed it. Exactly-one-holder arbitration + migration + orphan re-election. Migration <b>human-verified on glass</b>. Issue #57.</div><div class="app-tags">#flagship #mesh #espnow</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/tree/main/rust/clock" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><rect x="26" y="18" width="1" height="1"/><rect x="30" y="18" width="2" height="1"/><rect x="39" y="18" width="4" height="1"/><rect x="46" y="18" width="1" height="1"/><rect x="25" y="19" width="2" height="1"/><rect x="29" y="19" width="1" height="1"/><rect x="32" y="19" width="1" height="1"/><rect x="35" y="19" width="2" height="1"/><rect x="41" y="19" width="1" height="1"/><rect x="45" y="19" width="2" height="1"/><rect x="26" y="20" width="1" height="1"/><rect x="32" y="20" width="1" height="1"/><rect x="35" y="20" width="2" height="1"/><rect x="40" y="20" width="2" height="1"/><rect x="44" y="20" width="1" height="1"/><rect x="46" y="20" width="1" height="1"/><rect x="26" y="21" width="1" height="1"/><rect x="30" y="21" width="2" height="1"/><rect x="42" y="21" width="1" height="1"/><rect x="44" y="21" width="4" height="1"/><rect x="26" y="22" width="1" height="1"/><rect x="29" y="22" width="1" height="1"/><rect x="35" y="22" width="2" height="1"/><rect x="39" y="22" width="1" height="1"/><rect x="42" y="22" width="1" height="1"/><rect x="46" y="22" width="1" height="1"/><rect x="25" y="23" width="3" height="1"/><rect x="29" y="23" width="4" height="1"/><rect x="35" y="23" width="2" height="1"/><rect x="40" y="23" width="2" height="1"/><rect x="46" y="23" width="1" height="1"/><rect x="6" y="29" width="3" height="1"/><rect x="11" y="29" width="3" height="1"/><rect x="17" y="29" width="3" height="1"/><rect x="27" y="29" width="2" height="1"/><rect x="33" y="29" width="1" height="1"/><rect x="37" y="29" width="2" height="1"/><rect x="46" y="29" width="4" height="1"/><rect x="57" y="29" width="2" height="1"/><rect x="61" y="29" width="1" height="1"/><rect x="64" y="29" width="1" height="1"/><rect x="6" y="30" width="1" height="1"/><rect x="9" y="30" width="1" height="1"/><rect x="11" y="30" width="1" height="1"/><rect x="14" y="30" width="1" height="1"/><rect x="18" y="30" width="1" height="1"/><rect x="26" y="30" width="1" height="1"/><rect x="29" y="30" width="1" height="1"/><rect x="32" y="30" width="2" height="1"/><rect x="36" y="30" width="1" height="1"/><rect x="39" y="30" width="1" height="1"/><rect x="48" y="30" width="1" height="1"/><rect x="56" y="30" width="1" height="1"/><rect x="59" y="30" width="1" height="1"/><rect x="61" y="30" width="1" height="1"/><rect x="64" y="30" width="1" height="1"/><rect x="6" y="31" width="1" height="1"/><rect x="9" y="31" width="1" height="1"/><rect x="11" y="31" width="1" height="1"/><rect x="14" y="31" width="1" height="1"/><rect x="18" y="31" width="1" height="1"/><rect x="29" y="31" width="1" height="1"/><rect x="33" y="31" width="1" height="1"/><rect x="36" y="31" width="1" height="1"/><rect x="47" y="31" width="2" height="1"/><rect x="56" y="31" width="1" height="1"/><rect x="59" y="31" width="1" height="1"/><rect x="61" y="31" width="1" height="1"/><rect x="64" y="31" width="1" height="1"/><rect x="6" y="32" width="3" height="1"/><rect x="11" y="32" width="1" height="1"/><rect x="14" y="32" width="1" height="1"/><rect x="18" y="32" width="1" height="1"/><rect x="27" y="32" width="2" height="1"/><rect x="33" y="32" width="1" height="1"/><rect x="36" y="32" width="1" height="1"/><rect x="49" y="32" width="1" height="1"/><rect x="57" y="32" width="3" height="1"/><rect x="61" y="32" width="1" height="1"/><rect x="64" y="32" width="1" height="1"/><rect x="6" y="33" width="1" height="1"/><rect x="11" y="33" width="1" height="1"/><rect x="14" y="33" width="1" height="1"/><rect x="18" y="33" width="1" height="1"/><rect x="26" y="33" width="1" height="1"/><rect x="33" y="33" width="1" height="1"/><rect x="36" y="33" width="1" height="1"/><rect x="39" y="33" width="1" height="1"/><rect x="46" y="33" width="1" height="1"/><rect x="49" y="33" width="1" height="1"/><rect x="53" y="33" width="1" height="1"/><rect x="59" y="33" width="1" height="1"/><rect x="62" y="33" width="2" height="1"/><rect x="6" y="34" width="1" height="1"/><rect x="11" y="34" width="3" height="1"/><rect x="18" y="34" width="1" height="1"/><rect x="26" y="34" width="4" height="1"/><rect x="32" y="34" width="3" height="1"/><rect x="37" y="34" width="2" height="1"/><rect x="47" y="34" width="2" height="1"/><rect x="52" y="34" width="3" height="1"/><rect x="57" y="34" width="2" height="1"/><rect x="62" y="34" width="2" height="1"/><rect x="53" y="35" width="1" height="1"/></svg></div>
+      <div class="app-body"><div class="app-name">Clock <span class="app-badge on">flashed</span></div><div class="app-desc">NTP + Pacific time, big digits, chip-temp & battery readout. Now mesh-time-synced (boards agree over ESP-NOW, newest sync wins) and shows the board's magical name. Bare-metal Rust.</div><div class="app-tags">#rust #wifi #mesh #sensors</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/tree/main/rust/clock" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><g fill="#7df9ff"><rect x="2" y="5" width="4" height="1"/><rect x="7" y="5" width="3" height="1"/><rect x="13" y="5" width="2" height="1"/><rect x="22" y="5" width="4" height="1"/><rect x="28" y="5" width="2" height="1"/><rect x="2" y="6" width="1" height="1"/><rect x="7" y="6" width="1" height="1"/><rect x="10" y="6" width="1" height="1"/><rect x="12" y="6" width="1" height="1"/><rect x="15" y="6" width="1" height="1"/><rect x="22" y="6" width="1" height="1"/><rect x="27" y="6" width="1" height="1"/><rect x="30" y="6" width="1" height="1"/><rect x="2" y="7" width="3" height="1"/><rect x="7" y="7" width="1" height="1"/><rect x="10" y="7" width="1" height="1"/><rect x="13" y="7" width="1" height="1"/><rect x="22" y="7" width="3" height="1"/><rect x="28" y="7" width="2" height="1"/><rect x="2" y="8" width="1" height="1"/><rect x="7" y="8" width="3" height="1"/><rect x="14" y="8" width="1" height="1"/><rect x="25" y="8" width="1" height="1"/><rect x="27" y="8" width="1" height="1"/><rect x="30" y="8" width="1" height="1"/><rect x="2" y="9" width="1" height="1"/><rect x="7" y="9" width="1" height="1"/><rect x="12" y="9" width="1" height="1"/><rect x="15" y="9" width="1" height="1"/><rect x="22" y="9" width="1" height="1"/><rect x="25" y="9" width="1" height="1"/><rect x="27" y="9" width="1" height="1"/><rect x="30" y="9" width="1" height="1"/><rect x="2" y="10" width="1" height="1"/><rect x="7" y="10" width="1" height="1"/><rect x="13" y="10" width="2" height="1"/><rect x="23" y="10" width="2" height="1"/><rect x="28" y="10" width="2" height="1"/><rect x="2" y="17" width="3" height="1"/><rect x="8" y="17" width="3" height="1"/><rect x="13" y="17" width="3" height="1"/><rect x="22" y="17" width="4" height="1"/><rect x="2" y="18" width="1" height="1"/><rect x="5" y="18" width="1" height="1"/><rect x="9" y="18" width="1" height="1"/><rect x="14" y="18" width="1" height="1"/><rect x="25" y="18" width="1" height="1"/><rect x="2" y="19" width="1" height="1"/><rect x="5" y="19" width="1" height="1"/><rect x="9" y="19" width="1" height="1"/><rect x="14" y="19" width="1" height="1"/><rect x="24" y="19" width="1" height="1"/><rect x="27" y="19" width="2" height="1"/><rect x="30" y="19" width="1" height="1"/><rect x="34" y="19" width="2" height="1"/><rect x="2" y="20" width="3" height="1"/><rect x="9" y="20" width="1" height="1"/><rect x="14" y="20" width="1" height="1"/><rect x="24" y="20" width="1" height="1"/><rect x="27" y="20" width="1" height="1"/><rect x="29" y="20" width="1" height="1"/><rect x="31" y="20" width="1" height="1"/><rect x="33" y="20" width="2" height="1"/><rect x="2" y="21" width="1" height="1"/><rect x="5" y="21" width="1" height="1"/><rect x="9" y="21" width="1" height="1"/><rect x="14" y="21" width="1" height="1"/><rect x="23" y="21" width="1" height="1"/><rect x="27" y="21" width="1" height="1"/><rect x="29" y="21" width="1" height="1"/><rect x="31" y="21" width="1" height="1"/><rect x="35" y="21" width="1" height="1"/><rect x="2" y="22" width="1" height="1"/><rect x="5" y="22" width="1" height="1"/><rect x="9" y="22" width="1" height="1"/><rect x="14" y="22" width="1" height="1"/><rect x="23" y="22" width="1" height="1"/><rect x="27" y="22" width="1" height="1"/><rect x="29" y="22" width="1" height="1"/><rect x="31" y="22" width="1" height="1"/><rect x="33" y="22" width="2" height="1"/><rect x="7" y="29" width="4" height="1"/><rect x="14" y="29" width="1" height="1"/><rect x="20" y="29" width="1" height="1"/><rect x="22" y="29" width="3" height="1"/><rect x="7" y="30" width="1" height="1"/><rect x="13" y="30" width="2" height="1"/><rect x="20" y="30" width="1" height="1"/><rect x="22" y="30" width="1" height="1"/><rect x="25" y="30" width="1" height="1"/><rect x="7" y="31" width="3" height="1"/><rect x="12" y="31" width="1" height="1"/><rect x="14" y="31" width="1" height="1"/><rect x="18" y="31" width="3" height="1"/><rect x="22" y="31" width="3" height="1"/><rect x="27" y="31" width="2" height="1"/><rect x="30" y="31" width="1" height="1"/><rect x="2" y="32" width="4" height="1"/><rect x="10" y="32" width="1" height="1"/><rect x="12" y="32" width="4" height="1"/><rect x="17" y="32" width="1" height="1"/><rect x="20" y="32" width="1" height="1"/><rect x="22" y="32" width="1" height="1"/><rect x="25" y="32" width="1" height="1"/><rect x="27" y="32" width="1" height="1"/><rect x="29" y="32" width="1" height="1"/><rect x="31" y="32" width="1" height="1"/><rect x="7" y="33" width="1" height="1"/><rect x="10" y="33" width="1" height="1"/><rect x="14" y="33" width="1" height="1"/><rect x="17" y="33" width="1" height="1"/><rect x="20" y="33" width="1" height="1"/><rect x="22" y="33" width="1" height="1"/><rect x="25" y="33" width="1" height="1"/><rect x="27" y="33" width="1" height="1"/><rect x="29" y="33" width="1" height="1"/><rect x="31" y="33" width="1" height="1"/><rect x="8" y="34" width="2" height="1"/><rect x="14" y="34" width="1" height="1"/><rect x="18" y="34" width="3" height="1"/><rect x="22" y="34" width="3" height="1"/><rect x="27" y="34" width="1" height="1"/><rect x="29" y="34" width="1" height="1"/><rect x="31" y="34" width="1" height="1"/></g></svg></div>
+      <div class="app-body"><div class="app-name">Benchmark <span class="app-badge on">flashed</span></div><div class="app-desc">Live ESP-NOW link test: FPS, TX/RX rate, round-trip latency, loss %, RSSI. A mode in the Rust firmware. Its <b>mesh-view</b> — a per-node table of magical names, RSSI, sync state and roles — landed fleet-wide (issue #8).</div><div class="app-tags">#espnow #diag</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/blob/main/docs/walkie-talkie.md" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><polyline points="4,20 12,20 16,10 20,30 24,14 28,26 32,20 68,20" fill="none" stroke="#7df9ff" stroke-width="1.5"/><rect x="8" y="30" width="3" height="1"/><rect x="14" y="30" width="3" height="1"/><rect x="19" y="30" width="3" height="1"/><rect x="28" y="30" width="4" height="1"/><rect x="34" y="30" width="2" height="1"/><rect x="38" y="30" width="3" height="1"/><rect x="48" y="30" width="1" height="1"/><rect x="51" y="30" width="1" height="1"/><rect x="54" y="30" width="2" height="1"/><rect x="58" y="30" width="1" height="1"/><rect x="61" y="30" width="1" height="1"/><rect x="8" y="31" width="1" height="1"/><rect x="11" y="31" width="1" height="1"/><rect x="15" y="31" width="1" height="1"/><rect x="20" y="31" width="1" height="1"/><rect x="28" y="31" width="1" height="1"/><rect x="33" y="31" width="1" height="1"/><rect x="36" y="31" width="1" height="1"/><rect x="38" y="31" width="1" height="1"/><rect x="41" y="31" width="1" height="1"/><rect x="48" y="31" width="2" height="1"/><rect x="51" y="31" width="1" height="1"/><rect x="53" y="31" width="1" height="1"/><rect x="56" y="31" width="1" height="1"/><rect x="58" y="31" width="1" height="1"/><rect x="61" y="31" width="1" height="1"/><rect x="8" y="32" width="1" height="1"/><rect x="11" y="32" width="1" height="1"/><rect x="15" y="32" width="1" height="1"/><rect x="20" y="32" width="1" height="1"/><rect x="28" y="32" width="3" height="1"/><rect x="34" y="32" width="1" height="1"/><rect x="38" y="32" width="1" height="1"/><rect x="41" y="32" width="1" height="1"/><rect x="48" y="32" width="4" height="1"/><rect x="53" y="32" width="1" height="1"/><rect x="56" y="32" width="1" height="1"/><rect x="58" y="32" width="1" height="1"/><rect x="61" y="32" width="1" height="1"/><rect x="8" y="33" width="3" height="1"/><rect x="15" y="33" width="1" height="1"/><rect x="20" y="33" width="1" height="1"/><rect x="28" y="33" width="1" height="1"/><rect x="35" y="33" width="1" height="1"/><rect x="38" y="33" width="3" height="1"/><rect x="43" y="33" width="4" height="1"/><rect x="48" y="33" width="1" height="1"/><rect x="50" y="33" width="2" height="1"/><rect x="53" y="33" width="1" height="1"/><rect x="56" y="33" width="1" height="1"/><rect x="58" y="33" width="4" height="1"/><rect x="8" y="34" width="1" height="1"/><rect x="15" y="34" width="1" height="1"/><rect x="20" y="34" width="1" height="1"/><rect x="28" y="34" width="1" height="1"/><rect x="33" y="34" width="1" height="1"/><rect x="36" y="34" width="1" height="1"/><rect x="38" y="34" width="1" height="1"/><rect x="48" y="34" width="1" height="1"/><rect x="50" y="34" width="2" height="1"/><rect x="53" y="34" width="1" height="1"/><rect x="56" y="34" width="1" height="1"/><rect x="58" y="34" width="4" height="1"/><rect x="8" y="35" width="1" height="1"/><rect x="15" y="35" width="1" height="1"/><rect x="20" y="35" width="1" height="1"/><rect x="28" y="35" width="4" height="1"/><rect x="34" y="35" width="2" height="1"/><rect x="38" y="35" width="1" height="1"/><rect x="48" y="35" width="1" height="1"/><rect x="51" y="35" width="1" height="1"/><rect x="54" y="35" width="2" height="1"/><rect x="58" y="35" width="1" height="1"/><rect x="61" y="35" width="1" height="1"/></svg></div>
+      <div class="app-body"><div class="app-name">Walkie-talkie <span class="app-badge plan">planned</span></div><div class="app-desc">Push-to-talk voice over ESP-NOW — feasible on the bare C3 with an I²S mic + amp. Parts in docs.</div><div class="app-tags">#voice #espnow</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/issues/3" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><g fill="#7df9ff"><circle cx="9" cy="21" r="3"/><circle cx="35" cy="21" r="3"/></g><line x1="12" y1="21" x2="32" y2="21" stroke="#7df9ff" stroke-width="1" stroke-dasharray="2 2"/><line x1="38" y1="21" x2="55" y2="21" stroke="#7df9ff" stroke-width="1"/><path d="M55 24 q-1 -7 6 -7 q4 0 4 4 q4 0 3 3 z" fill="none" stroke="#7df9ff" stroke-width="1"/><rect x="4" y="28" width="1" height="1"/><rect x="3" y="29" width="1" height="1"/><rect x="5" y="29" width="1" height="1"/><rect x="3" y="30" width="1" height="1"/><rect x="8" y="30" width="3" height="1"/><rect x="12" y="30" width="1" height="1"/><rect x="14" y="30" width="1" height="1"/><rect x="2" y="31" width="3" height="1"/><rect x="7" y="31" width="1" height="1"/><rect x="10" y="31" width="1" height="1"/><rect x="12" y="31" width="2" height="1"/><rect x="15" y="31" width="1" height="1"/><rect x="3" y="32" width="1" height="1"/><rect x="7" y="32" width="1" height="1"/><rect x="10" y="32" width="1" height="1"/><rect x="12" y="32" width="1" height="1"/><rect x="3" y="33" width="1" height="1"/><rect x="8" y="33" width="3" height="1"/><rect x="12" y="33" width="1" height="1"/><rect x="31" y="30" width="2" height="1"/><rect x="35" y="30" width="1" height="1"/><rect x="39" y="30" width="1" height="1"/><rect x="30" y="31" width="1" height="1"/><rect x="33" y="31" width="1" height="1"/><rect x="35" y="31" width="1" height="1"/><rect x="37" y="31" width="1" height="1"/><rect x="39" y="31" width="1" height="1"/><rect x="31" y="32" width="3" height="1"/><rect x="35" y="32" width="1" height="1"/><rect x="37" y="32" width="1" height="1"/><rect x="39" y="32" width="1" height="1"/><rect x="33" y="33" width="1" height="1"/><rect x="36" y="33" width="1" height="1"/><rect x="38" y="33" width="1" height="1"/><rect x="31" y="34" width="2" height="1"/><rect x="6" y="5" width="4" height="1"/><rect x="12" y="5" width="2" height="1"/><rect x="16" y="5" width="3" height="1"/><rect x="26" y="5" width="1" height="1"/><rect x="29" y="5" width="1" height="1"/><rect x="32" y="5" width="2" height="1"/><rect x="36" y="5" width="1" height="1"/><rect x="39" y="5" width="1" height="1"/><rect x="42" y="5" width="1" height="1"/><rect x="46" y="5" width="1" height="1"/><rect x="49" y="5" width="1" height="1"/><rect x="53" y="5" width="1" height="1"/><rect x="56" y="5" width="4" height="1"/><rect x="63" y="5" width="1" height="1"/><rect x="6" y="6" width="1" height="1"/><rect x="11" y="6" width="1" height="1"/><rect x="14" y="6" width="1" height="1"/><rect x="16" y="6" width="1" height="1"/><rect x="19" y="6" width="1" height="1"/><rect x="26" y="6" width="2" height="1"/><rect x="29" y="6" width="1" height="1"/><rect x="31" y="6" width="1" height="1"/><rect x="34" y="6" width="1" height="1"/><rect x="36" y="6" width="1" height="1"/><rect x="39" y="6" width="1" height="1"/><rect x="43" y="6" width="1" height="1"/><rect x="46" y="6" width="1" height="1"/><rect x="49" y="6" width="1" height="1"/><rect x="56" y="6" width="1" height="1"/><rect x="6" y="7" width="3" height="1"/><rect x="12" y="7" width="1" height="1"/><rect x="16" y="7" width="1" height="1"/><rect x="19" y="7" width="1" height="1"/><rect x="26" y="7" width="4" height="1"/><rect x="31" y="7" width="1" height="1"/><rect x="34" y="7" width="1" height="1"/><rect x="36" y="7" width="1" height="1"/><rect x="39" y="7" width="1" height="1"/><rect x="44" y="7" width="1" height="1"/><rect x="46" y="7" width="1" height="1"/><rect x="49" y="7" width="1" height="1"/><rect x="52" y="7" width="2" height="1"/><rect x="56" y="7" width="3" height="1"/><rect x="62" y="7" width="2" height="1"/><rect x="6" y="8" width="1" height="1"/><rect x="13" y="8" width="1" height="1"/><rect x="16" y="8" width="3" height="1"/><rect x="21" y="8" width="4" height="1"/><rect x="26" y="8" width="1" height="1"/><rect x="28" y="8" width="2" height="1"/><rect x="31" y="8" width="1" height="1"/><rect x="34" y="8" width="1" height="1"/><rect x="36" y="8" width="4" height="1"/><rect x="44" y="8" width="1" height="1"/><rect x="46" y="8" width="4" height="1"/><rect x="53" y="8" width="1" height="1"/><rect x="56" y="8" width="1" height="1"/><rect x="63" y="8" width="1" height="1"/><rect x="6" y="9" width="1" height="1"/><rect x="11" y="9" width="1" height="1"/><rect x="14" y="9" width="1" height="1"/><rect x="16" y="9" width="1" height="1"/><rect x="26" y="9" width="1" height="1"/><rect x="28" y="9" width="2" height="1"/><rect x="31" y="9" width="1" height="1"/><rect x="34" y="9" width="1" height="1"/><rect x="36" y="9" width="4" height="1"/><rect x="43" y="9" width="1" height="1"/><rect x="46" y="9" width="4" height="1"/><rect x="53" y="9" width="1" height="1"/><rect x="56" y="9" width="1" height="1"/><rect x="63" y="9" width="1" height="1"/><rect x="6" y="10" width="4" height="1"/><rect x="12" y="10" width="2" height="1"/><rect x="16" y="10" width="1" height="1"/><rect x="26" y="10" width="1" height="1"/><rect x="29" y="10" width="1" height="1"/><rect x="32" y="10" width="2" height="1"/><rect x="36" y="10" width="1" height="1"/><rect x="39" y="10" width="1" height="1"/><rect x="42" y="10" width="1" height="1"/><rect x="46" y="10" width="1" height="1"/><rect x="49" y="10" width="1" height="1"/><rect x="52" y="10" width="3" height="1"/><rect x="56" y="10" width="1" height="1"/><rect x="62" y="10" width="3" height="1"/></svg></div>
+      <div class="app-body"><div class="app-name">Relay Bridge <span class="app-badge on">verified</span></div><div class="app-desc">An in-range board relays a far peer's telemetry out: ESP-NOW → WiFi burst → Home Assistant over MQTT. Single-hop; browsing ruled out (250 B MTU). <b>End-to-end proven on hardware and sustained</b> — leaf → gateway → WiFi → HA, still flowing across a firmware upgrade. Fixes landed for a DHCP-budget stall and a drain race; one follow-up: a cold-ARP first-round retry. Issue #3.</div><div class="app-tags">#espnow #wifi #mesh</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/issues/6" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><rect x="18" y="5" width="1" height="1"/><rect x="39" y="5" width="1" height="1"/><rect x="47" y="5" width="2" height="1"/><rect x="52" y="5" width="3" height="1"/><rect x="57" y="5" width="2" height="1"/><rect x="39" y="6" width="1" height="1"/><rect x="46" y="6" width="1" height="1"/><rect x="49" y="6" width="1" height="1"/><rect x="53" y="6" width="1" height="1"/><rect x="56" y="6" width="1" height="1"/><rect x="59" y="6" width="1" height="1"/><rect x="13" y="7" width="2" height="1"/><rect x="17" y="7" width="2" height="1"/><rect x="22" y="7" width="2" height="1"/><rect x="26" y="7" width="3" height="1"/><rect x="32" y="7" width="2" height="1"/><rect x="37" y="7" width="3" height="1"/><rect x="46" y="7" width="1" height="1"/><rect x="49" y="7" width="1" height="1"/><rect x="53" y="7" width="1" height="1"/><rect x="56" y="7" width="1" height="1"/><rect x="59" y="7" width="1" height="1"/><rect x="12" y="8" width="2" height="1"/><rect x="18" y="8" width="1" height="1"/><rect x="21" y="8" width="1" height="1"/><rect x="24" y="8" width="1" height="1"/><rect x="26" y="8" width="1" height="1"/><rect x="29" y="8" width="1" height="1"/><rect x="31" y="8" width="1" height="1"/><rect x="33" y="8" width="2" height="1"/><rect x="36" y="8" width="1" height="1"/><rect x="39" y="8" width="1" height="1"/><rect x="46" y="8" width="1" height="1"/><rect x="49" y="8" width="1" height="1"/><rect x="53" y="8" width="1" height="1"/><rect x="56" y="8" width="4" height="1"/><rect x="14" y="9" width="1" height="1"/><rect x="18" y="9" width="1" height="1"/><rect x="22" y="9" width="3" height="1"/><rect x="26" y="9" width="1" height="1"/><rect x="29" y="9" width="1" height="1"/><rect x="31" y="9" width="2" height="1"/><rect x="36" y="9" width="1" height="1"/><rect x="39" y="9" width="1" height="1"/><rect x="46" y="9" width="1" height="1"/><rect x="49" y="9" width="1" height="1"/><rect x="53" y="9" width="1" height="1"/><rect x="56" y="9" width="1" height="1"/><rect x="59" y="9" width="1" height="1"/><rect x="12" y="10" width="2" height="1"/><rect x="17" y="10" width="3" height="1"/><rect x="24" y="10" width="1" height="1"/><rect x="26" y="10" width="1" height="1"/><rect x="29" y="10" width="1" height="1"/><rect x="32" y="10" width="2" height="1"/><rect x="37" y="10" width="3" height="1"/><rect x="47" y="10" width="2" height="1"/><rect x="53" y="10" width="1" height="1"/><rect x="56" y="10" width="1" height="1"/><rect x="59" y="10" width="1" height="1"/><rect x="22" y="11" width="2" height="1"/><rect x="9" y="15" width="54" height="6" fill="none" stroke="#7df9ff" stroke-width="1"/><rect x="10" y="16" width="52" height="4" fill="#7df9ff"/><rect x="19" y="29" width="1" height="1"/><rect x="22" y="29" width="2" height="1"/><rect x="26" y="29" width="4" height="1"/><rect x="31" y="29" width="4" height="1"/><rect x="38" y="29" width="1" height="1"/><rect x="42" y="29" width="2" height="1"/><rect x="56" y="29" width="1" height="1"/><rect x="19" y="30" width="1" height="1"/><rect x="21" y="30" width="1" height="1"/><rect x="24" y="30" width="1" height="1"/><rect x="26" y="30" width="1" height="1"/><rect x="31" y="30" width="1" height="1"/><rect x="37" y="30" width="2" height="1"/><rect x="41" y="30" width="1" height="1"/><rect x="44" y="30" width="1" height="1"/><rect x="56" y="30" width="1" height="1"/><rect x="12" y="31" width="2" height="1"/><rect x="17" y="31" width="3" height="1"/><rect x="24" y="31" width="1" height="1"/><rect x="26" y="31" width="3" height="1"/><rect x="31" y="31" width="3" height="1"/><rect x="38" y="31" width="1" height="1"/><rect x="41" y="31" width="1" height="1"/><rect x="44" y="31" width="1" height="1"/><rect x="52" y="31" width="2" height="1"/><rect x="56" y="31" width="1" height="1"/><rect x="59" y="31" width="1" height="1"/><rect x="11" y="32" width="1" height="1"/><rect x="13" y="32" width="2" height="1"/><rect x="16" y="32" width="1" height="1"/><rect x="19" y="32" width="1" height="1"/><rect x="22" y="32" width="2" height="1"/><rect x="29" y="32" width="1" height="1"/><rect x="34" y="32" width="1" height="1"/><rect x="38" y="32" width="1" height="1"/><rect x="42" y="32" width="3" height="1"/><rect x="51" y="32" width="1" height="1"/><rect x="54" y="32" width="1" height="1"/><rect x="56" y="32" width="3" height="1"/><rect x="11" y="33" width="2" height="1"/><rect x="16" y="33" width="1" height="1"/><rect x="19" y="33" width="1" height="1"/><rect x="21" y="33" width="1" height="1"/><rect x="26" y="33" width="1" height="1"/><rect x="29" y="33" width="1" height="1"/><rect x="31" y="33" width="1" height="1"/><rect x="34" y="33" width="1" height="1"/><rect x="38" y="33" width="1" height="1"/><rect x="44" y="33" width="1" height="1"/><rect x="51" y="33" width="1" height="1"/><rect x="54" y="33" width="1" height="1"/><rect x="56" y="33" width="1" height="1"/><rect x="59" y="33" width="1" height="1"/><rect x="12" y="34" width="2" height="1"/><rect x="17" y="34" width="3" height="1"/><rect x="21" y="34" width="4" height="1"/><rect x="27" y="34" width="2" height="1"/><rect x="32" y="34" width="2" height="1"/><rect x="37" y="34" width="3" height="1"/><rect x="42" y="34" width="2" height="1"/><rect x="52" y="34" width="2" height="1"/><rect x="56" y="34" width="1" height="1"/><rect x="59" y="34" width="1" height="1"/></svg></div>
+      <div class="app-body"><div class="app-name">Signed OTA <span class="app-badge on">shipped</span></div><div class="app-desc">Over-the-air firmware with dual A/B slots and brick-safe rollback; each build wears a sigil VERSION name. Gateways self-update over WiFi (canary-one-board); the <b>WiFi-less leaves update over the ESP-NOW mesh</b> — the gateway relays an <b>ed25519-signed</b> image the leaf <b>verifies before it flashes a byte</b>. One runtime-NVS image serves the whole fleet. <b>Hardware-proven</b> — full ~1 MB images delivered over the mesh. Issues #6/#40/#32/#44.</div><div class="app-tags">#ota #ed25519 #mesh #sigil</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/issues/10" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><rect x="6" y="4" width="1" height="1"/><rect x="9" y="4" width="1" height="1"/><rect x="12" y="4" width="2" height="1"/><rect x="21" y="4" width="1" height="1"/><rect x="24" y="4" width="1" height="1"/><rect x="27" y="4" width="2" height="1"/><rect x="32" y="4" width="3" height="1"/><rect x="37" y="4" width="3" height="1"/><rect x="6" y="5" width="1" height="1"/><rect x="9" y="5" width="1" height="1"/><rect x="11" y="5" width="1" height="1"/><rect x="14" y="5" width="1" height="1"/><rect x="21" y="5" width="4" height="1"/><rect x="26" y="5" width="1" height="1"/><rect x="29" y="5" width="1" height="1"/><rect x="33" y="5" width="1" height="1"/><rect x="38" y="5" width="1" height="1"/><rect x="6" y="6" width="4" height="1"/><rect x="11" y="6" width="1" height="1"/><rect x="14" y="6" width="1" height="1"/><rect x="21" y="6" width="4" height="1"/><rect x="26" y="6" width="1" height="1"/><rect x="29" y="6" width="1" height="1"/><rect x="33" y="6" width="1" height="1"/><rect x="38" y="6" width="1" height="1"/><rect x="6" y="7" width="1" height="1"/><rect x="9" y="7" width="1" height="1"/><rect x="11" y="7" width="4" height="1"/><rect x="21" y="7" width="1" height="1"/><rect x="24" y="7" width="1" height="1"/><rect x="26" y="7" width="2" height="1"/><rect x="29" y="7" width="1" height="1"/><rect x="33" y="7" width="1" height="1"/><rect x="38" y="7" width="1" height="1"/><rect x="6" y="8" width="1" height="1"/><rect x="9" y="8" width="1" height="1"/><rect x="11" y="8" width="1" height="1"/><rect x="14" y="8" width="1" height="1"/><rect x="21" y="8" width="1" height="1"/><rect x="24" y="8" width="1" height="1"/><rect x="26" y="8" width="1" height="1"/><rect x="28" y="8" width="2" height="1"/><rect x="33" y="8" width="1" height="1"/><rect x="38" y="8" width="1" height="1"/><rect x="6" y="9" width="1" height="1"/><rect x="9" y="9" width="1" height="1"/><rect x="11" y="9" width="1" height="1"/><rect x="14" y="9" width="1" height="1"/><rect x="21" y="9" width="1" height="1"/><rect x="24" y="9" width="1" height="1"/><rect x="27" y="9" width="2" height="1"/><rect x="33" y="9" width="1" height="1"/><rect x="38" y="9" width="1" height="1"/><rect x="29" y="10" width="1" height="1"/><rect x="6" y="13" width="28" height="15" rx="2" fill="none" stroke="#7df9ff" stroke-width="1.5"/><rect x="34" y="17" width="3" height="7" fill="#7df9ff"/><rect x="8" y="15" width="17" height="11" fill="#7df9ff"/><rect x="45" y="15" width="2" height="1"/><rect x="50" y="15" width="2" height="1"/><rect x="55" y="15" width="1" height="1"/><rect x="44" y="16" width="1" height="1"/><rect x="47" y="16" width="1" height="1"/><rect x="49" y="16" width="1" height="1"/><rect x="52" y="16" width="1" height="1"/><rect x="55" y="16" width="1" height="1"/><rect x="57" y="16" width="1" height="1"/><rect x="45" y="17" width="2" height="1"/><rect x="50" y="17" width="2" height="1"/><rect x="56" y="17" width="1" height="1"/><rect x="44" y="18" width="1" height="1"/><rect x="47" y="18" width="1" height="1"/><rect x="49" y="18" width="1" height="1"/><rect x="52" y="18" width="1" height="1"/><rect x="55" y="18" width="1" height="1"/><rect x="57" y="18" width="1" height="1"/><rect x="44" y="19" width="1" height="1"/><rect x="47" y="19" width="1" height="1"/><rect x="49" y="19" width="1" height="1"/><rect x="52" y="19" width="1" height="1"/><rect x="57" y="19" width="1" height="1"/><rect x="45" y="20" width="2" height="1"/><rect x="50" y="20" width="2" height="1"/><rect x="46" y="26" width="1" height="1"/><rect x="50" y="26" width="2" height="1"/><rect x="54" y="26" width="1" height="1"/><rect x="57" y="26" width="1" height="1"/><rect x="45" y="27" width="2" height="1"/><rect x="49" y="27" width="1" height="1"/><rect x="52" y="27" width="1" height="1"/><rect x="54" y="27" width="1" height="1"/><rect x="57" y="27" width="1" height="1"/><rect x="44" y="28" width="1" height="1"/><rect x="46" y="28" width="1" height="1"/><rect x="50" y="28" width="2" height="1"/><rect x="54" y="28" width="1" height="1"/><rect x="57" y="28" width="1" height="1"/><rect x="44" y="29" width="4" height="1"/><rect x="49" y="29" width="1" height="1"/><rect x="52" y="29" width="1" height="1"/><rect x="54" y="29" width="1" height="1"/><rect x="57" y="29" width="1" height="1"/><rect x="46" y="30" width="1" height="1"/><rect x="49" y="30" width="1" height="1"/><rect x="52" y="30" width="1" height="1"/><rect x="55" y="30" width="2" height="1"/><rect x="46" y="31" width="1" height="1"/><rect x="50" y="31" width="2" height="1"/><rect x="55" y="31" width="2" height="1"/></svg></div>
+      <div class="app-body"><div class="app-name">Home Assistant Link <span class="app-badge on">verified</span></div><div class="app-desc">Every board mirrors live Home Assistant data on its OLED — battery voltage, a 6-segment state-of-charge page, and grid power — pushed over MQTT and cached so it survives the radio's sync gaps. MQTT-native, no cloud. Hardware-verified on all three bench boards (July 2026). Issues #10/#16/#17.</div><div class="app-tags">#ha #mqtt #display</div></div>
+    </a>
+    <a class="app-card" href="https://github.com/jphein/smol/issues/23" target="_blank">
+      <div class="app-screen"><svg viewBox="0 0 72 40" shape-rendering="crispEdges"><rect x="26" y="4" width="1" height="1"/><rect x="40" y="4" width="1" height="1"/><rect x="26" y="5" width="1" height="1"/><rect x="39" y="5" width="1" height="1"/><rect x="41" y="5" width="1" height="1"/><rect x="8" y="6" width="3" height="1"/><rect x="14" y="6" width="2" height="1"/><rect x="24" y="6" width="3" height="1"/><rect x="29" y="6" width="2" height="1"/><rect x="34" y="6" width="3" height="1"/><rect x="39" y="6" width="1" height="1"/><rect x="49" y="6" width="2" height="1"/><rect x="54" y="6" width="3" height="1"/><rect x="58" y="6" width="3" height="1"/><rect x="8" y="7" width="1" height="1"/><rect x="11" y="7" width="1" height="1"/><rect x="13" y="7" width="1" height="1"/><rect x="16" y="7" width="1" height="1"/><rect x="23" y="7" width="1" height="1"/><rect x="26" y="7" width="1" height="1"/><rect x="28" y="7" width="1" height="1"/><rect x="30" y="7" width="2" height="1"/><rect x="33" y="7" width="1" height="1"/><rect x="36" y="7" width="1" height="1"/><rect x="38" y="7" width="3" height="1"/><rect x="48" y="7" width="1" height="1"/><rect x="51" y="7" width="1" height="1"/><rect x="53" y="7" width="1" height="1"/><rect x="56" y="7" width="1" height="1"/><rect x="58" y="7" width="1" height="1"/><rect x="61" y="7" width="1" height="1"/><rect x="8" y="8" width="1" height="1"/><rect x="11" y="8" width="1" height="1"/><rect x="13" y="8" width="1" height="1"/><rect x="16" y="8" width="1" height="1"/><rect x="23" y="8" width="1" height="1"/><rect x="26" y="8" width="1" height="1"/><rect x="28" y="8" width="2" height="1"/><rect x="33" y="8" width="1" height="1"/><rect x="36" y="8" width="1" height="1"/><rect x="39" y="8" width="1" height="1"/><rect x="49" y="8" width="3" height="1"/><rect x="53" y="8" width="1" height="1"/><rect x="56" y="8" width="1" height="1"/><rect x="58" y="8" width="3" height="1"/><rect x="8" y="9" width="1" height="1"/><rect x="11" y="9" width="1" height="1"/><rect x="14" y="9" width="2" height="1"/><rect x="24" y="9" width="3" height="1"/><rect x="29" y="9" width="2" height="1"/><rect x="34" y="9" width="3" height="1"/><rect x="39" y="9" width="1" height="1"/><rect x="51" y="9" width="1" height="1"/><rect x="54" y="9" width="3" height="1"/><rect x="58" y="9" width="1" height="1"/><rect x="49" y="10" width="2" height="1"/><rect x="58" y="10" width="1" height="1"/><g fill="#7df9ff"><circle cx="12" cy="26" r="3"/><circle cx="36" cy="18" r="3"/><circle cx="60" cy="26" r="3"/></g><g stroke="#7df9ff" stroke-width="1" fill="none"><line x1="12" y1="26" x2="36" y2="18"/><line x1="36" y1="18" x2="60" y2="26"/><line x1="12" y1="26" x2="60" y2="26"/></g></svg></div>
+      <div class="app-body"><div class="app-name">No-Burst Mesh <span class="app-badge on">verified</span></div><div class="app-desc">Retire the burst + self-heal the mesh: the radio stays awake through a WiFi sync so the mesh never drops, and the single-active-gateway election auto-recovers a dead owner. <b>Verified on hardware</b> (all three bench boards (July 2026)): zero mesh loss across dozens of sync windows, same-channel reassociation, and fully-dark dead-owner takeover + split-brain co-boot. Caveat: cross-channel roam still not forced (#35, open). *(#31, the broker-dead-HELLOing residual, closed 2026-07-12; the live one to know about is #204 — a crown under bulk inbound goes downstream-deaf.)* Closes #23 + #14.</div><div class="app-tags">#mesh #espnow #wifi</div></div>
+    </a>
+  </div>
+</div></section>
+
+<!-- CONFIG SURFACE -->
+<section id="surface"><div class="wrap">
+<div class="sec-head reveal">
+<span class="kicker">08 &mdash; The config surface</span>
+<h2>Every knob, without a reflash.</h2>
+<p data-edit="surface.intro">A platform you have to re-flash to adjust is not much of a platform. smol boards take their settings over the air, from Home Assistant, on a keyed config channel (<a href="https://github.com/jphein/smol/issues/56" target="_blank">#56</a>) &mdash; one retained MQTT message per knob, relayed on to the boards that have no WiFi of their own. Parsing is strict and panic-free by design: a malformed or unknown value is ignored and the board keeps what it had, because the failure mode of a config channel must never be a brick. Identity is the deliberate exception &mdash; a node&rsquo;s id lives in NVS and OTA never touches it, which is exactly what lets one image serve the whole fleet.</p>
+</div>
+<div class="specs reveal">
+<div class="spec"><span class="n">S</span><div class="lbl">Default screen</div><div class="val">Which plugin a board boots into, and on which page. Set it from HA; it survives the next update.</div></div>
+<div class="spec"><span class="n">L</span><div class="lbl">LED &amp; units</div><div class="val">Peer-state LED mode and &deg;C/&deg;F, per node, live.</div></div>
+<div class="spec"><span class="n">P</span><div class="lbl">Plugin visibility</div><div class="val">Which apps appear in that board&rsquo;s menu at all &mdash; the registry is compiled in, but the menu is yours.</div></div>
+<div class="spec"><span class="n">Y</span><div class="lbl">Custom screen</div><div class="val">Arbitrary text and entity values pushed onto the glass. The fleet uses it to ask a human to power-cycle a specific board.</div></div>
+<div class="spec"><span class="n">G g</span><div class="lbl">The IO registry</div><div class="val">ESPHome inverted (<a href="https://github.com/jphein/smol/issues/72" target="_blank">#72</a>): every digital driver is already in the image, and a runtime pin-map chooses which one binds to which GPIO at boot. Buttons, sensors, relays and LEDs, re-wired without a rebuild. Digital only so far.</div></div>
+<div class="spec"><span class="n">B O</span><div class="lbl">Broker &amp; OTA host</div><div class="val">Re-point a board at a different broker or update server, persisted in NVS, with a fallback that re-arms itself if the override stops answering.</div></div>
+</div>
+</div></section>
+
+<!-- FLEET SERVICES -->
+<section id="fleet"><div class="wrap">
+<div class="sec-head reveal">
+<span class="kicker">09 &mdash; Fleet services</span>
+<h2>What you get for free by joining.</h2>
+<p data-edit="fleet.intro">The interesting part of a platform is rarely the API; it is what a program gets simply by being on it. A board that joins the smol mesh inherits a set of services it never has to implement: it is discovered, named, timed, watched, and updated. None of that is app code. All of it is the reason an app on a $1 board can be three hundred lines long.</p>
+</div>
+<div class="specs reveal">
+<div class="spec"><span class="n">&#128274;</span><div class="lbl">Signed OTA, over the mesh</div><div class="val">Firmware is ed25519-signed and hash-verified into an A/B slot. A board with no WiFi at all is updated <em>through</em> the mesh by the gateway (<a href="https://github.com/jphein/smol/issues/40" target="_blank">#40</a>), one canary board at a time &mdash; never broadcast to the fleet.</div></div>
+<div class="spec"><span class="n">&#9819;</span><div class="lbl">Gateway election</div><div class="val">Boards elect the best-connected node as gateway and re-elect when it stops answering. The fleet is never left without one, even when the only candidate is a poor one.</div></div>
+<div class="spec"><span class="n">&#9201;</span><div class="lbl">Mesh time</div><div class="val">The newest authoritative NTP sync wins and propagates. A board that has never seen the internet still knows what time it is.</div></div>
+<div class="spec"><span class="n">&#128225;</span><div class="lbl">Discovery</div><div class="val">Each node publishes its own Home Assistant discovery config, so it arrives as native entities with no YAML written by hand.</div></div>
+<div class="spec"><span class="n">&#9878;</span><div class="lbl">Observability</div><div class="val">A retained per-node health record &mdash; boot slot, reset reason, heap floor, link quality, update outcome &mdash; so a silent rollback is visible instead of mysterious.</div></div>
+<div class="spec"><span class="n">&#9733;</span><div class="lbl">Identity</div><div class="val">Every board is given a name from a fixed corpus, derived the same way on every node, so logs and dashboards agree on what to call it.</div></div>
+</div>
+</div></section>
+
+<!-- GET THE FIRMWARE -->
+<section id="get"><div class="wrap">
+<div class="sec-head reveal">
+<span class="kicker">10 &mdash; Get the firmware</span>
+<h2>Put it on a bare board.</h2>
+<p data-edit="get.intro">Prebuilt images are on the <a href="https://github.com/jphein/smol/releases" target="_blank">releases page</a>. You need a board, a USB cable and <span class="mono">espflash</span>. <b>Per-target downloads have landed:</b> the nightly now carries <b>five images</b> &mdash; the C3 fleet tier, both S3 flavours, the C6 watch and the C5 CYD's GUI &mdash; because the build walks the <span class="mono">targets/*/target.toml</span> manifests and packages every board that declares one, through the same reproducible-build path the over-the-air publisher uses. The two Xtensa images ride a job that installs their toolchain itself, which is why they exist despite CI being unable to compile that chip on a stock runner. Each image ships a <span class="mono">NOTES.md</span> beside it carrying its <b>sha256</b> and that chip's stack-floor provenance in plain words &mdash; check the image against <em>that</em> number &mdash; or, if the release also carries a combined <span class="mono">SHA256SUMS</span>, against that with <span class="mono">sha256sum -c --ignore-missing SHA256SUMS</span> (the flag matters: you downloaded one image, not all of them). Which board gets which flavour is <a href="https://github.com/jphein/smol/blob/main/docs/CAPABILITIES.md" target="_blank">the capability matrix</a>; the full release story &mdash; nightlies versus versioned releases, the reproducible-build ceremony, and the flashing traps &mdash; is in <a href="https://github.com/jphein/smol/blob/main/docs/RELEASES.md" target="_blank">docs/RELEASES.md</a>.</p>
+</div>
+<div class="panel reveal">
+<p class="hint" style="text-align:left;line-height:1.75;margin:0 0 14px"><b style="color:var(--glow)">Read this first: published binaries carry placeholder credentials &mdash; including the mesh key.</b> They are built from a clean checkout with throwaway values &mdash; good enough to compile, never good enough to ship &mdash; and the key is a <em>fixed published placeholder</em> on purpose, because a random per-build key would destroy the byte-reproducibility that makes an image's sha256 its identity. A board flashed from a download boots, drives the display and runs the menu, the games and the Bard. It will <em>not</em> join WiFi, reach a broker, or talk to an existing mesh.</p>
+<p class="hint" style="text-align:left;line-height:1.75;margin:0 0 14px"><b style="color:var(--glow)">🔑 So re-key before you trust your mesh.</b> A key baked into a public binary <em>is</em> public: two boards flashed from the same download share a key anyone can extract. Placeholder-key boards can mesh <b>only with other placeholder-key boards, and can never join a re-keyed fleet.</b> To own yours, regenerate <span class="mono">GROUP_KEY</span> in <span class="mono">rust/clock/src/secrets.rs</span> &mdash; 32 random bytes, starting from <span class="mono">secrets.rs.example</span> &mdash; then rebuild and reflash. It is a rebuild, not a setting: the key is compile-time, and nothing on the dashboard can change it.</p>
+<pre class="mono" style="margin:0;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);overflow-x:auto;font-size:.82rem">sha256sum &lt;image&gt;.bin   # compare with the sha in its NOTES.md
+sha256sum -c --ignore-missing SHA256SUMS   # or this, if the release carries one
+espflash erase-region --port /dev/ttyACM0 0xf000 0x2000
+espflash write-bin --port /dev/ttyACM0 0x0 &lt;image&gt;.bin</pre>
+<p class="hint" style="text-align:left;line-height:1.75;margin:14px 0 0">The middle line clears <span class="mono">otadata</span> and is not optional on a board that has ever taken an update over the air: the board is running from the other slot, so a plain flash succeeds and then <em>silently never runs</em>. It spares <span class="mono">nvs</span>, so a provisioned node id survives. Afterwards, read the <span class="mono">Loaded app from offset</span> line &mdash; it names the slot that actually ran.</p>
+<p class="hint" style="text-align:left;line-height:1.75;margin:10px 0 0"><b>Boards already on the mesh do not update this way.</b> They take ed25519-signed firmware over the air, one canary board at a time. Downloads here are for a board that does not have smol on it yet.</p>
+</div>
+</div></section>
+
+<!-- MISSION CONTROL -->
+<section id="mission"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">11 &mdash; Mission Control</span>
+    <h2>How smol got built.</h2>
+    <p class="mono" style="font-size:.72rem;color:var(--faint);margin-bottom:14px">◇ The build ledger —
+      54 tasks and 35 agents, archived as of <b>2026-07-07</b>. A record, not a live feed: the panels
+      below show that snapshot, and each prints its own date.</p>
+    <p data-edit="mission.intro">This fleet updates itself. A team of agents built smol in the open — flashing firmware, wrangling git, and closing every wave behind an adversarial review gate — and it is now genuinely remarkable for $1–$3 boards: a shared-world MMO snake with treasure-powers; an ESP-NOW mesh with newest-wins time sync, realm-sigil names, and ~20-node-capable peer handling; an MQTT-native Home Assistant link (live battery, state-of-charge and grid on every OLED); remote per-node config straight from the dashboard (LED, units, plugin visibility, reboot, custom screens — even the MQTT broker leg and the OTA image host, and the physical pins: wire a button or lamp to a free GPIO and drive it from HA); per-node observability with config-drift detection and a live OLED mirror in HA; and — the headline — <b>signed over-the-air updates that reach even the WiFi-less nodes over the mesh</b>, plus <b>The Mesh Familiar</b>: one creature that lives on a board and hops to a neighbour when you unplug it. And tonight the fleet learned to heal its own updates: the WiFi-fetch deaf-window that stalled mesh-OTA was pinned at the packet level and answered two ways — proactive re-association (#217) and <b>peer-sourced OTA</b> (#237), where an updated board serves the next over the mesh so a single download seeds the whole fleet. And then the fleet learned to <b>write</b>: <b>The Bard</b> puts a real 260K-parameter transformer on the $3 chip, executed in place from flash, composing a fresh children’s story onto the 72×40 OLED at 202 ms per token — verified bit-for-bit against an independent reference before it was believed. And then it stopped being one chip: the roster is <b>five targets across four chip families</b> — RISC-V and Xtensa, monochrome and colour touch — with the ESP32-C6 watch in-tree as a subtree, an ESP32-C5 heard on the mesh, and an ESP32-S3 touchscreen glass-verified in August 2026 running both firmware flavours. Underneath it all, the async re-platform's first phase has merged. Hardware-verified on the fleet.</p>
+  </div>
+  <div class="mc reveal">
+    <div class="panel">
+      <h3>Build Tasks <span class="cnt" id="taskCnt">—</span></h3>
+      <div id="taskList"><div class="trow"><span class="tled pending"></span><span class="ttl">loading…</span></div></div>
+      <div class="upd" id="taskUpd"></div>
+    </div>
+    <div class="panel">
+      <h3>Agent Fleet <span class="cnt" id="agentCnt">—</span></h3>
+      <div id="agentList"><div class="agent"><span class="arole">loading…</span></div></div>
+      <div class="upd" id="agentUpd"></div>
+    </div>
+  </div>
+</div></section>
+
+<!-- ROADMAP -->
+<section id="roadmap" class="road"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">12 &mdash; Roadmap</span>
+    <h2>Where smol goes next.</h2>
+    <p class="body" data-edit="roadmap.intro">Ideas we're kicking around. Edit this list as the project grows — it's your design doc.</p>
+  </div>
+  <ul class="reveal" data-edit="roadmap.list"><li><b>THE BARD — A STORY WRITTEN ON THE CHIP</b>Press the button and a real transformer starts composing: 260,000 parameters, int8, from the same llama2.c/TinyStories lineage the big toy models come from — executed <b>in place from flash</b>, so all 283 KB of weights cost zero bytes of RAM on a chip that has 400 KB and no floating-point unit. It types a story it has never told onto 40 pixels of height at <b>202 ms per token</b>, with no WiFi, no cloud and no gateway in the loop, so a board alone in a drawer can tell a tale. Every node gets its own protagonist. The forward pass was pinned <b>token-for-token against two independent reference implementations</b> — the obvious one, upstream <code>runq.c</code>, was disqualified for silently dropping in-dimension elements of every w2 row. SHIPPED — on glass on the bench, then a canary soak that survived a hard power-cycle from the inactive OTA slot; the fleet-wide roll rides the next release train. Issue #300, PR #301.</li>
+    <li><b>THE MESH FAMILIAR</b>One living creature inhabits the whole fleet — it lives on a single board, showing its mood and growth, and HOPS to a neighbour over the mesh when you unplug that board. Non-holders point a Weasley-clock arrow to wherever it is; you can greet, call and feed it. Exactly-one-holder arbitration + migration + orphan re-election. SHIPPED — migration human-verified on glass. Issue #57.</li>
+    <li><b>MESH TIME SYNC</b>Boards agree on the time over ESP-NOW — newest NTP sync wins, loop-free. Flashed; a 3-way mesh verified across all three bench boards (July 2026).</li>
+    <li><b>MAGICAL NAMES</b>Every board earns a realm-sigil fantasy name shown on-screen, computed from its node id by a pure function, so any two boards agree on what to call each other without ever negotiating — no registry, no handshake. <b>Every one of the 256 possible ids gets a distinct name, and that is proven at build time</b>: the firmware enumerates all of them while compiling, so a vocabulary that could produce a collision simply does not build. Flashed fleet-wide.</li>
+    <li><b>INTERNET RELAY</b>An in-range board bridges a far peer’s telemetry out: ESP-NOW → WiFi burst → Home Assistant over MQTT. E2E VERIFIED + sustained on hardware — leaf→gateway→WiFi→HA, still flowing across a firmware upgrade. One follow-up: a cold-ARP first-round retry. Issue #3.</li>
+    <li><b>ROUTED MULTI-HOP MESH</b>A board out of direct range of the gateway is no longer stranded — it escalates to a hop-limited managed flood (a hop count + a seen-set, no routing table) and its telemetry reaches home <b>through a neighbour</b>, with the battery and grid downlink flowing back the other way behind a strictly-newer freshness gate. The ordinary all-hear case stays byte-identical to single-hop. SHIPPED — on 2026-07-14 a gateway-deaf smol delivered telemetry home through a neighbour: the first routed frame in smol’s history. Honest v1 limits: best-effort ACK, and a channel-scan throughput cap that #126's latched-leaf channel parking has since raised (landed 2026-07-15; the new rate is not yet re-measured). Observability-over-relay <b>shipped</b> with #124's generic UP2 envelope: a stranded leaf now wraps <i>any</i> frame, so the node you most need to diagnose can finally send its diagnostics home instead of only its telemetry. Issue #13.</li>
+    <li><b>HOME-ASSISTANT LINK</b>Every board shows live Home Assistant data on its OLED — battery voltage, a 6-segment state-of-charge page, and grid power — pushed over MQTT and cached so it survives the radio’s sync gaps. MQTT-native (no cloud, no bridge daemon); hardware-verified on all three bench boards (July 2026). Issues #10/#16/#17.</li>
+    <li><b>PLUGIN FRAMEWORK</b>Modes as plugins in an enum-delegation registry — LANDED and running fleet-wide: an About screen, a scrolling menu and Bench mesh-view pages; gated clean (byte-exact ELF, six screens verbatim).</li>
+    <li><b>REMOTE CONFIG (KEYED-CFG)</b>Set each board’s knobs from Home Assistant, no reflash — default screen, LED mode, display units, plugin visibility, custom screens, remote reboot and on-demand WiFi scan, the MQTT broker leg and the OTA image host, and even <b>the physical pins</b> — wire a button, contact, relay or LED to a free GPIO and drive it entirely from HA (the runtime IO registry, #72) — all ride one keyed <code>SMOLv1 CFG</code> frame over the mesh. SHIPPED. Issues #21/#56/#48/#43/#55/#52/#45/#71/#100/#72.</li>
+    <li><b>NO-BURST ROAMING MESH + SELF-HEAL</b>The radio stays awake through a WiFi sync so the mesh never drops, and the single-active-gateway election auto-recovers a dead owner. VERIFIED on hardware (all three bench boards (July 2026)): zero mesh loss across dozens of sync windows, same-channel reassociation, and fully-dark dead-owner takeover + split-brain co-boot, plus crown-handover-standoff and seq-race heals (#114). Caveat: cross-channel roam still not forced (#35, open). *(#31, the broker-dead-HELLOing residual, closed 2026-07-12; the live one to know about is #204 — a crown under bulk inbound goes downstream-deaf.)* Closes #23 + #14.</li>
+    <li><b>SIGNED OTA — EVEN OVER THE MESH</b>Over-the-air firmware with dual A/B slots and brick-safe rollback, each build wearing a sigil VERSION name. Gateways self-update over WiFi (canary-one-board); the WiFi-less leaves update <b>over the ESP-NOW mesh</b> — the gateway relays an <b>ed25519-signed</b> image the leaf verifies before flashing. One runtime-NVS image serves the whole fleet. <b>v345</b> adds <b>peer-sourcing</b> (#237): an updated node becomes the mesh source for the next, so the gateway WiFi-fetches each image <b>once</b> — not once-per-board — with an unconditional fallback to gateway relay as a brick-safe floor. SHIPPED — hardware-proven. Issues #6/#40/#32/#44/#237.</li>
+    <li><b>THE COEXIST DISEASE, CHARACTERISED</b>For months, sending a firmware image to a WiFi-fetching node would die mid-download. A packet capture caught it: the node completes its TCP handshake and sends the request, then goes <b>bulk-receive-deaf within ~1 ms of its own transmit</b> — it never acknowledges a single response byte while the server retransmits into the void. It reproduces <b>identically</b> on the new esp-radio 0.18 stack, so the radio rewrite is not the cure. Two fixes now attack it from both sides — proactive re-association off a weak AP, and never fetching on a follower at all (below). CHARACTERISED + MITIGATED. Issues #217/#237/#204.</li>
+    <li><b>PEER-SOURCED OTA</b>The gateway used to WiFi-fetch every image and relay it — re-opening the deaf window once per board. Now an <b>already-updated node serves the image to the next over ESP-NOW</b>, a crown baton handing the role along, so the WiFi fetch happens <b>once per image</b> and the rest of the fleet is sourced peer-to-peer on the mesh. Canary-one-at-a-time and ed25519-verify-before-flash are unchanged, and a failed peer-roll falls back to the old gateway relay — no new brick risk. SHIPPED in v345 (slice-1). Issue #237.</li>
+    <li><b>TAMPER-EVIDENT MESH LEDGER (L1–L4)</b>An append-only, tamper-evident provenance log for the fleet, built as four host-tested layers: a per-node hash-chain (L1), a Certificate-Transparency-style Merkle anchor with inclusion proofs (L2), an ed25519 Signed-Tree-Head (L3), and a delta-state CRDT for conflict-free merge across nodes (L4). Each layer verifies what it signs; keys are provisioned on-device only. Cores landed and fully host-tested — firmware wiring is on the next release train. Issues #182/#183/#184/#185.</li>
+    <li><b>GO-LATEST — esp-hal 1.1 · esp-radio 0.18 · edition 2024</b>A matched-set upgrade to the current Rust-on-ESP stack: the whole firmware moved to esp-hal 1.1, the new esp-radio 0.18 and the 2024 edition. In flight, canaried on a bench board within port scope — and it confirmed the coexist deafness is a physics-and-duty-cycle reality, not an old-stack bug. Issue #233.</li>
+    <li><b>MANY SILICON — THE FIVE-TARGET ROSTER</b>smol's mesh is no longer C3-only. The <b>ESP32-C6 smartwatch</b> runs a full SMOLv1 stack on Embassy and now lives in this tree as a full-history subtree; an <b>ESP32-C5</b> touch board became the first non-C3 silicon ever heard on the mesh (2026-08-24); and an <b>ESP32-S3</b> touchscreen became the first <b>Xtensa</b> target, glass-verified on 2026-08-26 running <em>both</em> firmware flavours — display, touch, mesh, NTP, MQTT and Home Assistant. Porting to each one hardened the wire spec. SHIPPED, with one named remainder: CI cannot compile Xtensa yet, so the release job installs that toolchain itself. The S3 <b>has</b> since taken an over-the-air update &mdash; build 345 &rarr; 1405 on 2026-08-26, the first cross-architecture OTA in smol's history, by <b>WiFi self-fetch</b> off its own per-chip staged line (the mesh half was the announce relay; cross-chip mesh-OTA <i>serve</i> does not exist by construction &mdash; issue #518). Issues #231, #347, #388, #398.</li>
+    <li><b>THE EMBASSY RE-PLATFORM — PHASE 1 MERGED</b>The fleet tier now runs under the <b>esp-rtos async executor</b> beside the superloop, with <code>embassy-time</code>'s driver underneath it and bounded async waits replacing sends that used to spin on a callback that might never come. The reason is a measurement, not an aesthetic: on a two-board bench, a held WiFi window that left the mesh <b>deaf for about 15 seconds</b> under the blocking transport left it deaf for <b>169 ms</b> under the async one — about 89×, against a 279 ms ambient floor. That number was taken during the port campaign with less running than the fleet image carries, and re-measuring it against the merged tree is still an open item — so it is the motivation, not a claim about today's image. Phase 1 merged (PR #391). <b>STEP T</b> — giving the seven transport pairs one declared owner — is the blast-radius step and is argued in full <em>before</em> its code is written, in <code>docs/embassy/T-SCOPE.md</code>. In progress. Issue #335.</li>
+    <li><b>PRESENCE &amp; PROXIMITY</b>Marauder’s Watch shows where every node is by <b>ESP-NOW roster RSSI</b> (near/far), and a treasure-hunt warmer/colder game rides the same signal — SHIPPED (#58/#60). Native BLE-beacon presence was tried and refuted on hardware — the ESP32-C3’s blocking runtime wedges BLE+WiFi coexistence at PHY calibration, so smol stays BLE-free; the presence path is an ESPHome bluetooth_proxy → HA instead (#22).</li>
+    <li><b>COLOR TFT</b>Add an ST7789 and NES/GB emulation becomes possible.</li></ul>
+</div></section>
+
+<!-- DOLLHOUSE — design preview → dollhouse.html -->
+<section id="dollhouse" class="road"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">◇ Design preview · not built</span>
+    <h2>The dollhouse.</h2>
+    <p class="body">A vision for what a fleet of smols becomes at home: <b>one ~$3 smol per room</b> — an OLED panel showing who's home and what the light's doing, presence-driven. Scoped as <a href="https://github.com/jphein/smol/issues/75" target="_blank" rel="noopener" style="color:var(--glow)">issue&nbsp;#75</a>, not yet built.</p>
+  </div>
+  <a class="spec reveal" href="dollhouse.html" style="display:block;padding:26px">
+    <div class="chips" style="margin:0 0 20px">
+      <span class="chip">🛏️ Nursery <b>· 👧 home</b></span>
+      <span class="chip">🛋️ Parlor <b>· 💡 on</b></span>
+      <span class="chip">🍳 Kitchen <b>· 🌙 dark</b></span>
+      <span class="chip">📚 Study</span>
+      <span class="chip">🛁 Bath</span>
+      <span class="chip">🏠 Attic <b>· 🐈</b></span>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+      <span class="mono" style="color:var(--dim);font-size:.9rem">Tap a room, shuffle the dolls, watch presence drive the lights — every panel on the real 72×40 OLED.</span>
+      <span class="mono" style="color:var(--glow);font-weight:700;white-space:nowrap">Open the interactive dollhouse&nbsp;→</span>
+    </div>
+  </a>
+</div></section>
+
+<!-- RESEARCH -->
+<section id="research"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">13 &mdash; Research</span>
+    <h2>What the agents found.</h2>
+    <p data-edit="research.intro">A fleet of agents scouted the ESP32-C3 landscape while smol came together. The full reports live in the repo — here's the map.</p>
+  </div>
+  <div class="specs reveal">
+    <a class="spec" href="https://github.com/jphein/smol/blob/main/docs/gaming-firmware.md" target="_blank"><span class="n">◉</span><div class="lbl">RECON</div><div class="val">Gaming firmware & emulators</div><div style="color:var(--dim);font-size:.82rem;margin-top:6px">Why retro emulators hit a display wall on the C3.</div></a>
+    <a class="spec" href="https://github.com/jphein/smol/blob/main/docs/firmware-ideas.md" target="_blank"><span class="n">✦</span><div class="lbl">SCOUT</div><div class="val">Everything else you can flash</div><div style="color:var(--dim);font-size:.82rem;margin-top:6px">ESPHome, MQTT, Rust, BLE HID — and why USB BadUSB is out.</div></a>
+    <a class="spec" href="https://github.com/jphein/smol/blob/main/docs/nes-on-c3.md" target="_blank"><span class="n">▩</span><div class="lbl">ARCADE</div><div class="val">NES-on-C3 build plan</div><div style="color:var(--dim);font-size:.82rem;margin-top:6px">The real path: add an ST7735 TFT + ESP-IDF port.</div></a>
+    <a class="spec" href="https://github.com/jphein/smol/blob/main/docs/power.md" target="_blank"><span class="n">⌁</span><div class="lbl">VOLT</div><div class="val">Battery & charging</div><div style="color:var(--dim);font-size:.82rem;margin-top:6px">No onboard charger — TP4056 to 5V, cut the charge current.</div></a>
+    <a class="spec" href="https://github.com/jphein/smol/blob/main/docs/sound.md" target="_blank"><span class="n">♪</span><div class="lbl">CHIPTUNE</div><div class="val">Piezo sound</div><div style="color:var(--dim);font-size:.82rem;margin-top:6px">LEDC tone on GPIO10 — blips on dig & place.</div></a>
+    <a class="spec" href="https://github.com/jphein/smol/blob/main/docs/walkie-talkie.md" target="_blank"><span class="n">≋</span><div class="lbl">SQUELCH</div><div class="val">Walkie-talkie over ESP-NOW</div><div style="color:var(--dim);font-size:.82rem;margin-top:6px">Feasible on the bare C3 for push-to-talk. Parts + wiring.</div></a>
+    <a class="spec" href="https://github.com/jphein/smol/blob/main/docs/wearables.md" target="_blank"><span class="n">◷</span><div class="lbl">TIMEPIECE</div><div class="val">Watch-case research</div><div style="color:var(--dim);font-size:.82rem;margin-top:6px">Adaptable smartwatch/pocket-watch bases + battery reality.</div></a>
+    <a class="spec" href="https://github.com/jphein/smol/blob/main/docs/le-audio.md" target="_blank"><span class="n">⟡</span><div class="lbl">AURA</div><div class="val">Bluetooth LE Audio</div><div style="color:var(--dim);font-size:.82rem;margin-top:6px">The C3 can't — and why. The only ESP path is the new H4.</div></a>
+    <a class="spec" href="https://github.com/jphein/smol/blob/main/docs/enclosure-resin.md" target="_blank"><span class="n">⬗</span><div class="lbl">RESIN</div><div class="val">Epoxy + watch-case build</div><div style="color:var(--dim);font-size:.82rem;margin-top:6px">Casting a lens & mounting in a real watch — RF, heat & access gotchas.</div></a>
+    <a class="spec" href="https://github.com/jphein/smol/tree/main/docs" target="_blank"><span class="n">◇</span><div class="lbl">All docs</div><div class="val">The full index</div><div style="color:var(--dim);font-size:.82rem;margin-top:6px">Every report in one place → docs/ ↗</div></a>
+  </div>
+</div></section>
+
+<!-- BUILT FOR THIS BOARD -->
+<section id="board" class="road"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">14 &mdash; Built for this board</span>
+    <h2>You're not alone.</h2>
+    <p class="body" data-edit="board.intro">Projects that run on this exact ESP32-C3 + 0.42″ OLED (72×40). A couple need their art re-drawn for the tiny screen — noted inline.</p>
+  </div>
+  <ul class="reveal" data-edit="board.list">
+    <li><b>ATOMIC14 · SINGLE-BUTTON GAMES</b><a href="https://github.com/atomic14/esp32-c3-oled-single-button-games" target="_blank">5 games (Breakout, Micro Racer, Defender, Jump Run, Heli Cave) built for this exact board — flashing onto smol now. ↗</a></li>
+    <li><b>PEFF74 · ESP32-C3_OLED</b><a href="https://github.com/peff74/ESP32-C3_OLED" target="_blank">The de-facto reference sketch — correct 72×40 offset baked in. ↗</a></li>
+    <li><b>PHARKIE · OLED-DEMO</b><a href="https://github.com/Pharkie/ESP32-C3-OLED-Demo" target="_blank">Flash-and-go firmware.bin — 9 rotating demos, a great calibration toy. ↗</a></li>
+    <li><b>ALEXYERYOMIN · 72×40</b><a href="https://github.com/AlexYeryomin/ESP32C3-OLED-72x40" target="_blank">Board bring-up + demo code for the 72×40 panel. ↗</a></li>
+    <li><b>GRRTZM · MICROPYTHON</b><a href="https://github.com/Grrtzm/esp32-c3-0.42-oled-micropython" target="_blank">MicroPython driver for this exact board — the Python route. ↗</a></li>
+    <li><b>ZEPHYR · esp32c3_042_oled</b><a href="https://docs.zephyrproject.org/latest/boards/01space/esp32c3_042_oled/doc/index.html" target="_blank">Your board is an in-tree Zephyr RTOS target. ↗</a></li>
+    <li><b>NERDMINER_V2</b><a href="https://github.com/BitMaker-hub/NerdMiner_v2" target="_blank">Lottery-BTC stat toy — sold on this exact hardware (mainline via forks). ↗</a></li>
+    <li><b>LIJIACHANG · RUST</b><a href="https://github.com/lijiachang/rust-esp32c3-oled-0.42-inch" target="_blank">Rust (esp-hal) WiFi crypto-price ticker on this exact board — proof Rust drives it. ↗</a></li>
+    <li><b>ZHUHAI-ESP · ABROBOT</b><a href="https://github.com/zhuhai-esp/ESP32-C3-ABrobot-OLED" target="_blank">★37 — Arduino examples (CDC, clock, OLED driver) for the 0.42″ board. ↗</a></li>
+    <li><b>SIGMDEL · SUPERMINI SKETCHES</b><a href="https://github.com/sigmdel/supermini_esp32c3_sketches" target="_blank">★112 — broad SuperMini collection incl. a 0.42″ OLED sketch. ↗</a></li>
+    <li><b>JULIOFORMIGA · ZEPHYR+LVGL</b><a href="https://github.com/julioformiga/zephyr_esp32c3_042_oled" target="_blank">ToF distance meter on the OLED via Zephyr RTOS + LVGL. ↗</a></li>
+    <li><b>ESP32HOME · oled_042</b><a href="https://github.com/ESP32Home/oled_042" target="_blank">Clean "hello world" — ESP-IDF + PlatformIO + serial variants. ↗</a></li>
+    <li><b>KARAMO · MICROPYTHON</b><a href="https://github.com/karamo/ESP32-C3-mini-with-0.42-OLED" target="_blank">Custom SSD1306.py driver + text-render demo (ABrobot). ↗</a></li>
+    <li><b>LUDWICH66 · PLANT SENSOR</b><a href="https://github.com/ludwich66/Pflanzenfeuchtesensor_ESP32-C3-OLED" target="_blank">Soil-moisture → MQTT/Home Assistant, µPython 72×40 driver. ↗</a></li>
+    <li><b>SARAH-C · BAT DETECTOR</b><a href="https://github.com/Sarah-C/01Space_ESP32_Bat_Detector_Display" target="_blank">Ultrasonic bat-detector frequency meter on the 0.42″ OLED. ↗</a></li>
+    <li><b>SIGMDEL · I²C+SPI</b><a href="https://github.com/sigmdel/mini_esp32c3_oled_sketches" target="_blank">Runs the OLED (I²C) + an SPI device together; ships board defs. ↗</a></li>
+    <li><b>◇ FULL LIST</b><a href="https://github.com/jphein/smol/blob/main/docs/board-repos.md" target="_blank">All discovered repos, updated as the search agents report → docs/board-repos.md ↗</a></li>
+  </ul>
+</div></section>
+
+<!-- INFLUENCES / PRIOR ART -->
+<section id="influences" class="road"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">15 &mdash; Influences</span>
+    <h2>Standing on shoulders.</h2>
+    <p class="body" data-edit="influences.intro">smol didn't appear from nowhere. Its ESP-NOW → MQTT → Home Assistant plumbing is <b>commodity</b> — a well-trodden pattern many have built. What's actually novel is the <b>whole</b>: a no_std Rust game-console mesh on $3 boards, a deliberate single-radio burst time-share, and a retained-payload → mesh-rebroadcast downlink to display-only leaves. Below are the projects that shaped it, grouped by the thread each runs in — credited honestly, with what smol borrows and where it diverges. A few handed over portable ideas; most gave lineage, identity and nerve rather than code.</p>
+  </div>
+  <div class="reveal" data-edit="influences.list"><div class="kicker" style="margin:2px 0 14px">◇ Mesh &amp; routing</div>
+    <ul>
+    <li><b>MESHTASTIC</b><a href="https://meshtastic.org" target="_blank">The mesh ethos smol admires — multi-hop, self-healing, friendly per-node names, an MQTT bridge to the world. smol's realm-sigil board names and its now-shipped routed multi-hop + self-healing gateway election (#13/#14) trace straight back here; different PHY — ESP-NOW on 2.4 GHz, not LoRa. ↗</a></li>
+    <li><b>PAINLESSMESH</b><a href="https://gitlab.com/painlessMesh/painlessMesh" target="_blank">A self-organizing WiFi mesh where every node is both STA and AP. The road smol didn't take — it chose ESP-NOW for lower power, lower latency and tighter game timing. The honest counterfactual. ↗</a></li>
+    <li><b>ALTHEA</b><a href="https://althea.net" target="_blank">An OpenWrt-based decentralized, incentivized mesh ISP — self-organizing routed mesh, per-link WireGuard tunnels, Babel routing, IPv6, bandwidth settled by micropayments on its own L1 chain. smol borrows the self-organizing-mesh + per-link-encryption ethos (its lightweight analog is ESP-NOW LMK keys, #12) and the routed-multi-hop idea (Babel is prior art for #13, shipped 2026-07-14 as a Meshtastic-style managed flood; Babel feasibility is the >16-node upgrade); it leaves behind the blockchain settlement and full IPv6-over-mesh — node-ids are smol's lightweight addressing. The most different influence — an L3 incentivized ISP vs smol's L2 game mesh — architectural inspiration, not a template. ↗</a></li>
+    <li><b>ZHNETWORK · aZHOLTIKOV</b><a href="https://github.com/aZholtikov/ZHNetwork" target="_blank">A routed, multi-hop ESP-NOW mesh library that bridges to MQTT + Home Assistant autodiscovery. Direct prior art for true mesh routing — and it proved ESP-NOW multi-hop on these exact C3 chips first. smol now ships routed multi-hop too (#13, landed 2026-07-14): a hop-limit + a seen-set, table-free, with the first routed frame proven on hardware — the pattern ZHNetwork pioneered, in no_std Rust. ↗</a></li>
+    <li><b>ESP-NOW → MQTT → HA · LATTIC</b><a href="https://github.com/lattic/ESPnow-MQTT-HomeAssistant-Gateway" target="_blank">The exact ESP-NOW → MQTT → Home Assistant gateway pattern smol independently arrived at — direct prior art for smol's relay bridge, credited plainly. ↗</a></li>
+    </ul>
+    <div class="kicker" style="margin:30px 0 14px">◇ Local-first ESP ↔ HA</div>
+    <ul>
+    <li><b>BATTERY-EMULATOR</b><a href="https://github.com/dalathegreat/Battery-Emulator" target="_blank">ESP32 firmware (LilyGo, C++) that emulates a BMS to bridge repurposed EV battery packs to home solar inverters over CAN bus, with its own web UI. The one influence smol is actually wired to — smol reads its battery telemetry over MQTT and mirrors it on the OLED, a live interop neighbor, not just an idea. It bridges CAN↔inverter on the mains side; smol is a battery-powered ESP-NOW mesh display/relay — different job, same MQTT-native, local-first, HA-first philosophy. ↗</a></li>
+    <li><b>TASMOTA</b><a href="https://tasmota.github.io" target="_blank">Open-source, MQTT-first, local-first alternative firmware for ESP smart-home devices — a rich cmnd/stat/tele topic scheme, runtime config over MQTT (no reflash), an on-device web UI, a rules engine, robust OTA, HA MQTT discovery. smol's closest genre-cousin: it borrows the runtime-config-over-MQTT / no-reflash ethos (exactly what the node manager does), the MQTT topic conventions, and the OTA + HA-discovery + local-first values (smol just firewalled off a cloud-phoning logger). Differs in form — Tasmota is C++/Arduino on always-on-WiFi mains devices with a web UI; smol is no_std Rust, burst/battery, single-radio, so the control surface relocates to HA. Prior art for local-MQTT-ESP→HA that smol independently lands in a game-console/mesh form. ↗</a></li>
+    <li><b>WLED</b><a href="https://kno.wled.ge" target="_blank">The gold standard for Home Assistant polish — device-grouped typed entities, auto-discovery, its own ESP-NOW sync, a slick on-device web UI. smol borrows the entity-structure lesson; it can't host an on-device UI (the burst radio is deaf most of the time), so its node manager lives in HA instead. ↗</a></li>
+    <li><b>ESPHOME</b><a href="https://esphome.io" target="_blank">The YAML→firmware ecosystem and its always-connected native API. smol stays MQTT-native on purpose — the persistent native API fights the single-radio burst model, and no no_std-Rust ESPHome exists to build on anyway. ↗</a></li>
+    <li><b>ESP_WIFI_REPEATER · MARTIN-GER</b><a href="https://github.com/martin-ger/esp_wifi_repeater" target="_blank">Proof that an ESP is a real router — concurrent STA+AP, NAT, a console, MQTT, ACLs. Inspires smol's gateway-as-network-citizen role and shows concurrent multi-role radio is achievable. ↗</a></li>
+    <li><b>ESP3D</b><a href="https://github.com/luc-github/ESP3D" target="_blank">ESP8266/ESP32 firmware that bridges a 3D-printer or CNC serial port onto WiFi with a web UI — serial-over-WiFi, telnet, even Home Assistant notifications. smol borrows the ESP-as-WiFi-bridge-with-web-control appliance ethos: make a dumb serial device networked. Differs — ESP3D is one device ↔ one browser; smol is a multi-node mesh whose UI is the OLED + HA, not a per-node web page. ↗</a></li>
+    <li><b>ESP-LINK · JEELABS</b><a href="https://github.com/jeelabs/esp-link" target="_blank">An ESP8266 WiFi↔serial bridge that can remotely reflash an attached AVR/ARM MCU over WiFi (an stk500v1 programmer fed by HTTP hex upload), with a web console. smol borrows the gateway-bridge ethos and cites it as prior art for firmware-over-WiFi alongside OTA (#6). The honest distinction: esp-link flashes a separate attached chip — it's the programmer, not the target — while smol's OTA self-updates the ESP itself into an inactive flash slot. Same spirit, different mechanism. ↗</a></li>
+    </ul>
+    <div class="kicker" style="margin:30px 0 14px">◇ Cheap-ESP audacity — smol's soul</div>
+    <ul>
+    <li><b>ESP32 MARAUDER</b><a href="https://github.com/justcallmekoko/ESP32Marauder" target="_blank">A WiFi/BLE multi-tool on a cheap ESP32 with a tiny touchscreen and a menu-driven handheld UI. smol borrows the form-factor genre — cheap ESP + tiny screen + menu navigation is exactly smol's physical shape and UX — plus a radio-manipulation kinship (both bend the 2.4 GHz radio to their will). Differs — smol is a cooperative mesh node, not a pentest tool, and it manipulates its own radio for ESP-NOW coexistence, not other people's networks. ↗</a></li>
+    <li><b>LEAFMINER</b><a href="https://github.com/matteocrippa/leafminer" target="_blank">A FOSS Bitcoin solo-miner for the ESP8266/ESP32 (NerdMiner-family, built on NerdSHA256plus) — openly a learning toy, since actually mining a block is astronomically unlikely. smol borrows the soul: a $5 chip doing something gloriously improbable for the joy and the learning of it — the same spirit as a shared-world snake MMO running on a clock. Differs — smol is a useful mesh (telemetry, time, display), not a lottery ticket. ↗</a></li>
+    <li><b>ATOMIC14</b><a href="https://github.com/atomic14/esp32-c3-oled-single-button-games" target="_blank">Five single-button games (Breakout, Micro Racer, Defender, Jump Run, Heli Cave) built for this exact ESP32-C3 + 0.42″ OLED — and now flashed onto smol. The closest thing to a direct ancestor: living proof this precise board is a game console. Squarely in smol's play lineage. ↗</a></li>
+    </ul>
+    <div class="kicker" style="margin:30px 0 14px">◇ Remote-management UX</div>
+    <ul>
+    <li><b>PIKVM</b><a href="https://pikvm.org" target="_blank">An open-source IP-KVM on a Raspberry Pi — a pure-HTML5 web UI for remote keyboard/video/mouse, power control and BIOS access, with no client install. smol borrows the remote-management-appliance ethos and its clean web-control UX: manage the physical thing from anywhere, through a browser. Aspirational for smol's HA-side control surface — and delivered in #21, the node manager that sets any board's default screen from Home Assistant over retained MQTT, no reflash. Differs — PiKVM is a Linux Pi driving one other computer; smol is a fleet of bare-metal ESP32 mesh nodes managed via HA/MQTT + an OLED. ↗</a></li>
+    </ul>
+    <div class="kicker" style="margin:30px 0 14px">◇ Lean real-time embedded</div>
+    <ul>
+    <li><b>GRBL</b><a href="https://github.com/gnea/grbl" target="_blank">Real-time CNC motion-control firmware in tightly optimized C for an Arduino-class AVR — a G-code planner that looks 16 moves ahead, emits up to 30 kHz of jitter-free step pulses, and honors real-time override commands mid-stream. smol borrows the lean-real-time-firmware craft — deterministic behavior squeezed from a tiny MCU — and a loose design echo: GRBL interleaves out-of-band real-time commands with a streamed buffer, roughly the shape of smol draining ESP-NOW RX between MQTT poll cycles. Differs — GRBL is single-purpose motion with no radio or mesh; the echo is lineage, not a code steal. ↗</a></li>
+    </ul>
+    <p class="mono" style="font-size:.78rem;color:var(--faint);margin-top:26px;max-width:74ch">◇ BLE presence (the #22 basis) — smol's beacon-tracking idea would build on <a href="https://github.com/agittins/bermuda" target="_blank" style="color:var(--dim)">Bermuda</a> (HACS trilateration that reuses existing bluetooth_proxy anchors) and <a href="https://espresense.com" target="_blank" style="color:var(--dim)">ESPresense</a> (dedicated MQTT anchors). Prior art and reference, not code smol borrows.</p></div>
+</div></section>
+
+<!-- POCKET WATCH -->
+<section id="pocketwatch"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">16 &mdash; Pocket Watch</span>
+    <h2>We designed smol a pocket watch.</h2>
+    <p data-edit="pw.intro">No printable pocket-watch case existed for this board, so an agent generated one from scratch — a parametric round shell in the classic orientation: the chain bail and a removable crown-style USB-C cover stack at the top, with the OLED window, BOOT/RESET plunger bores and two clear-PLA LED light-pipes below. Inside: pockets for the board + a 502030 LiPo, a TP4056 charge slot, and a press-fit back lid. Three printable parts — body, lid, crown — and the OLED is rotated 180° in firmware so it reads upright when hung. These are live renders of the actual STL.</p>
+  </div>
+  <div class="pw reveal">
+    <figure class="pw-hero">
+      <img src="renders/pw_body_front.png" alt="Pocket watch case, front view" loading="lazy">
+      <figcaption>Front — bail + crown at top, LED pipes below them, buttons flank the OLED</figcaption>
+    </figure>
+    <div class="pw-side">
+      <figure><img src="renders/pw_body_threequarter.png" alt="Pocket watch case, three-quarter view" loading="lazy"><figcaption>¾ view — bail + crown + LEDs up top, USB-C on the rim</figcaption></figure>
+      <figure><img src="renders/pw_crown_threequarter.png" alt="Removable crown / USB-C cover" loading="lazy"><figcaption>The crown — a removable USB-C port cover</figcaption></figure>
+    </div>
+  </div>
+  <div class="pw-strip reveal">
+    <div class="pw-spec"><span class="lbl">Diameter</span><span class="val">43.1 mm</span></div>
+    <div class="pw-spec"><span class="lbl">Height</span><span class="val">28.8 mm</span></div>
+    <div class="pw-spec"><span class="lbl">Battery</span><span class="val">502030 LiPo</span></div>
+    <div class="pw-spec"><span class="lbl">Charging</span><span class="val">TP4056 pocket</span></div>
+    <div class="pw-spec"><span class="lbl">Parts</span><span class="val">body + lid + crown</span></div>
+    <div class="pw-spec"><span class="lbl">Watertight</span><span class="val">✓ printable</span></div>
+    <a class="pw-spec pw-dl" href="https://github.com/jphein/smol/tree/main/experiments/pocketwatch" target="_blank"><span class="lbl">Files</span><span class="val">STL + generator ↗</span></a>
+  </div>
+</div></section>
+
+<!-- PRINT A CASE -->
+<section id="case" class="road"><div class="wrap">
+  <div class="sec-head reveal">
+    <span class="kicker">17 &mdash; Print a case</span>
+    <h2>Give smol a shell.</h2>
+    <p class="body" data-edit="case.intro">Exact-fit 3D-printable cases for the 0.42″ OLED SuperMini. No dedicated handheld shell exists yet — so for a pocket player, start from an editable one and add a button perch at GPIO9. Board is ~24.8×20.45 mm, USB-C on the short edge opposite the OLED. Full ranked list in <a href="https://github.com/jphein/smol/blob/main/docs/cases.md" target="_blank" style="color:var(--glow)">docs/cases.md</a>.</p>
+  </div>
+  <ul class="reveal" data-edit="case.list">
+    <li><b>TENGROM · PRINTABLES</b><a href="https://www.printables.com/model/1466752-esp32-c3-042-oled-case" target="_blank">Clean 2-part snap case with OLED window. Free STL, the most-referenced exact match. ↗</a></li>
+    <li><b>DB59 · MAKERWORLD</b><a href="https://makerworld.com/en/models/1711229-case-for-esp32c3-0-42-oled" target="_blank">Best-reviewed exact fit — with/without a wiring window. Free STL/3MF. ↗</a></li>
+    <li><b>MAKERWORLD 2264801</b><a href="https://makerworld.com/en/models/2264801-esp32-c3-0-42-oled-case" target="_blank">Snap case, OLED + USB-C access, no supports. Finished-product look, free. ↗</a></li>
+    <li><b>CULTS3D · PRINT-IN-PLACE</b><a href="https://cults3d.com/en/3d-model/gadget/esp32-c3-0-42-zoll-oled-super-mini-gehaeuse-esp-32-c3-oled-display-supermini-ho" target="_blank">Exposes BOOT/RESET + LEDs + OLED — closest to game-ready. Paid. ↗</a></li>
+    <li><b>GRABCAD · EDITABLE CAD</b><a href="https://grabcad.com/library/esp32-c3-42-oled-case-1" target="_blank">Source CAD — the best base to widen the window + add a button for a handheld. ↗</a></li>
+    <li><b>JCVG · PARAMETRIC (bare)</b><a href="https://github.com/jeroenvangrondelle/esp32-super-mini-case" target="_blank">OpenSCAD parametric SuperMini case — regenerate with an OLED window + button. ↗</a></li>
+  </ul>
+</div></section>
+
+<!-- SHARE -->
+<section id="share" class="road"><div class="wrap">
+  <div class="sec-head reveal" style="max-width:60ch">
+    <span class="kicker">◇ Spread the word</span>
+    <h2>Tell someone a $3 chip wrote a story.</h2>
+    <p data-edit="share.intro">smol is a hobby fleet, not a product — there is nothing to buy here and nothing to sign up for. If it made you want to solder something, that's the whole payoff. Send it on.</p>
+  </div>
+  <!-- Every href is pre-encoded at author time and hardcoded to the deployed Pages
+       URL. If that URL ever changes, these and the og:*/canonical meta in <head>
+       must ALL move together — see docs/DOC-UPKEEP.md. -->
+  <div class="share reveal">
+    <a href="https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fjphein.github.io%2Fsmol%2F&amp;t=Show%20HN%3A%20A%20%243%20ESP32-C3%20that%20writes%20you%20a%20story%20%28260K-param%20transformer%2C%20no_std%20Rust%29"
+       target="_blank" rel="noopener" aria-label="Submit smol to Hacker News">
+      <!-- fill-rule=evenodd, else the Y winds the same way as the square and the
+           whole mark fills solid (the bug in the version this was adapted from) -->
+      <svg viewBox="0 0 24 24" fill-rule="evenodd" aria-hidden="true"><path d="M3 3h18v18H3V3zm8.2 10.4L7.4 6.8h1.9l2.7 4.9 2.7-4.9h1.9l-3.8 6.6v4.6h-1.6v-4.6z"/></svg>
+      Hacker News</a>
+    <a href="https://www.reddit.com/submit?url=https%3A%2F%2Fjphein.github.io%2Fsmol%2F&amp;title=A%20%243%20chip%20that%20writes%20you%20a%20story%20%E2%80%94%20a%20real%20260K-param%20transformer%20on%20an%20ESP32-C3%2C%20inside%20a%20mesh%20that%20updates%20itself%20over%20the%20air"
+       target="_blank" rel="noopener" aria-label="Post smol to Reddit">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4l1 3.6c1.6.1 3.1.6 4.2 1.4a2 2 0 112.2 3.3c.1.4.1.7.1 1.1 0 3.4-4 6.1-9 6.1s-9-2.7-9-6.1c0-.4 0-.7.1-1.1a2 2 0 112.2-3.3c1.2-.9 2.9-1.4 4.7-1.5l1.2-4.4 3.3.9zM9 12.8a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6zm6 0a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6zm-6.3 4.5c.9.7 2 1 3.3 1s2.4-.3 3.3-1l.7.8c-1.1.9-2.5 1.3-4 1.3s-2.9-.4-4-1.3l.7-.8z"/></svg>
+      Reddit</a>
+    <a href="https://twitter.com/intent/tweet?url=https%3A%2F%2Fjphein.github.io%2Fsmol%2F&amp;text=A%20%243%20ESP32-C3%20writing%20children%27s%20stories%20on%20a%2072%C3%9740%20OLED%20%E2%80%94%20a%20real%20260K-param%20transformer%2C%20no%20WiFi%2C%20no%20cloud.%20Plus%20a%20self-updating%20ESP-NOW%20mesh%20and%20a%20creature%20that%20hops%20between%20boards."
+       target="_blank" rel="noopener" aria-label="Share smol on X">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.9 2H22l-6.8 7.8L23.3 22h-6.3l-4.9-6.4L6.4 22H3.3l7.3-8.3L1 2h6.5l4.4 5.9L18.9 2zm-1.1 18h1.7L7.4 3.8H5.6L17.8 20z"/></svg>
+      X</a>
+    <a href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fjphein.github.io%2Fsmol%2F"
+       target="_blank" rel="noopener" aria-label="Share smol on Facebook">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.4 21v-8.2h2.7l.4-3.2h-3.1V7.6c0-.9.3-1.6 1.6-1.6h1.7V3.2c-.3 0-1.3-.2-2.5-.2-2.5 0-4.2 1.5-4.2 4.3v2.3H7.3v3.2H10V21h3.4z"/></svg>
+      Facebook</a>
+    <a href="https://hackaday.com/submit-a-tip/" target="_blank" rel="noopener"
+       aria-label="Send smol to the Hackaday tip line">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.7 6.3l-3.1 3.1-3-.5-.5-3 3.1-3.1a5 5 0 00-6.5 6.5L4 17l-1 4 4-1 7.7-7.7a5 5 0 006.5-6.5l.5.5z"/></svg>
+      Tip Hackaday</a>
+    <button id="native-share" aria-label="Share smol with your apps — Instagram, WhatsApp and friends">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 16a3 3 0 00-2.2 1L8.9 13a3 3 0 000-2l6.9-4a3 3 0 10-1-1.7L7.9 9.2a3 3 0 100 5.6l6.9 3.9A3 3 0 1018 16z"/></svg>
+      <span id="native-share-label">Share… (Instagram &amp; more)</span></button>
+  </div>
+  <p class="share-sub">On a phone, <em>Share…</em> opens your native share sheet — Instagram,
+    WhatsApp, Messenger and friends live in there. On a desktop it copies the link instead.</p>
+</div></section>
+
+<footer class="wrap">
+  <span data-edit="footer.note">smol — built on a fingertip, documented on a page that edits itself.</span>
+  <!-- The realm-sigil build stamp. The initial text is "version unknown" ON PURPOSE: this
+       file ships with no version baked in, so if the fetch fails or scripts never run the
+       page says it does not know, rather than confidently showing a number that was true
+       once. Filled by initVersion() in app.js from site/version.json, which only exists
+       inside a publish (stamped by tools/stamp_site_version.py, gitignored). -->
+  <span>· <a href="https://github.com/jphein/smol" target="_blank">github.com/jphein/smol</a> · <a href="https://www.aliexpress.us/item/3256807156068355.html" target="_blank">buy the board ↗</a> · ESP32-C3 · <span id="site-version" class="ver">version unknown</span> · <span id="clock"></span></span>
+</footer>
+
+<!-- WYSIWYG DOCK -->
+<div class="dock">
+  <div class="toolbar" id="toolbar">
+    <button class="tb" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+    <button class="tb" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+    <button class="tb" data-cmd="formatBlock:H2" title="Heading">H</button>
+    <button class="tb" data-cmd="insertUnorderedList" title="List">≣</button>
+    <button class="tb" data-cmd="removeFormat" title="Clear">⌫</button>
+  </div>
+  <div class="dockmain">
+    <button class="btn toggle" id="editToggle"><span class="sw"></span><span id="editLbl">Edit</span></button>
+    <button class="btn primary" id="saveBtn" disabled>Save <span class="kbd">⌘S</span></button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="oled.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
