@@ -109,6 +109,19 @@ rc=$(pp)
 if [ "$rc" = 0 ] && git -C "$O" show gh-pages:hidden.html | grep -q hidden && git -C "$O" show gh-pages:subst.html | grep -qF 'commit $Format:%H$'; then
   ok "hidden.html present, subst.html verbatim"; else bad "rc $rc files $(files)"; fi
 
+echo "13b. attributes and host filters change nothing: the published files are the committed bytes"
+git -C "$R" config filter.shout.smudge "tr a-z A-Z"
+( cd "$R" && printf 'site/crlf.html text eol=crlf\nsite/loud.html filter=shout\n' > .gitattributes && printf 'one\ntwo\n' > site/crlf.html && echo quiet > site/loud.html \
+  && git add .gitattributes site/crlf.html site/loud.html && git commit -qm attrs2 && git push -q origin HEAD:main )
+rc=$(pp)
+same=1; for f in crlf.html loud.html index.html; do [ "$(git -C "$O" rev-parse "gh-pages:$f")" = "$(git -C "$R" rev-parse "HEAD:site/$f")" ] || same=0; done
+if [ "$rc" = 0 ] && [ "$same" = 1 ]; then ok "eol=crlf and a configured smudge filter: the same blobs as the commit"; else bad "rc $rc same $same"; fi
+now="$(ghp)"
+( cd "$R" && printf 'site/crlf.html -text\n' > .gitattributes && git commit -qam attrs3 && git push -q origin HEAD:main )
+rc=$(pp --if-changed)
+if [ "$rc" = 0 ] && [ "$(ghp)" = "$now" ]; then ok "an attribute change alone publishes nothing, rightly: no byte changed"; else bad "rc $rc"; fi
+git -C "$R" config --unset filter.shout.smudge
+
 echo "14. the repository slug is a publish input"
 now="$(ghp)"
 rc=$( ( cd "$R" && GH_REPO_SLUG=other/smol bash tools/publish_pages.sh --if-changed ) > "$W/out" 2>&1; echo $? )

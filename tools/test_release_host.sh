@@ -4,10 +4,17 @@
 # GUI credential selftest on an archive copy (never the working tree), and publishes only a complete staging,
 # through the unchanged publish_nightly.sh. Fakes: release_targets.sh, ci_provision_gui.sh and publish_nightly.sh
 # in a throwaway clone of a local bare "origin"; espflash, rustup and rustc on PATH. No network, no release.
+# Section 15 runs the unit's own command with REAL bind mounts (tools/host/at_canonical.sh, passwordless sudo, as on
+# the gate host) at a canonical path inside the test's temp dir; the real /home/runner path is never touched.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SUT="$ROOT/tools/release_host.sh"
-W="$(mktemp -d "${TMPDIR:-/var/tmp}/test-release-host.XXXXXX")"; trap 'rm -rf "$W"' EXIT
+W="$(mktemp -d "${TMPDIR:-/var/tmp}/test-release-host.XXXXXX")";
+cleanup() { # never remove the temp dir through a mount that a failing test left behind
+  while mountpoint -q "$W/canon"; do sudo -n umount "$W/canon" || { echo "left mounted: $W/canon" >&2; return; }; done
+  rm -rf "${W:?}"
+}
+trap cleanup EXIT
 pass=0; fail=0
 ok()  { printf '   PASS %s\n' "$1"; pass=$((pass+1)); }
 bad() { printf '   FAIL %s\n' "$1"; fail=$((fail+1)); sed 's/^/        | /' "$W/out" | tail -8; }
@@ -74,10 +81,10 @@ rh() { run bash tools/release_host.sh "$@"; }
 has() { grep -q -- "$1" "$W/log"; }
 
 echo "0. the canonical build path: the shipped value, the unit binds that path, and anywhere else refuses"
-canon="/home/runner/work/smol/smol"
-if grep -qx "CANON_ROOT=\"$canon\"" "$SUT" && grep -q "c=$canon;" "$ROOT/tools/host/smol-nightly.service" \
-   && grep -q "^ExecStopPost=.*umount $canon" "$ROOT/tools/host/smol-nightly.service"; then
-  ok "CANON_ROOT is $canon; the unit binds it and unmounts it"; else bad "CANON_ROOT or the unit's bind path drifted"; fi
+canon="/home/runner/work/smol/smol"; unit_file="$ROOT/tools/host/smol-nightly.service"
+if grep -qx "CANON_ROOT=\"$canon\"" "$SUT" && grep -q '^ExecStart=.*tools/host/at_canonical.sh /bin/bash tools/release_host.sh' "$unit_file" \
+   && ! grep -vE '^#' "$unit_file" | grep -qE 'mount|ExecStop'; then
+  ok "CANON_ROOT is $canon; the unit runs through at_canonical.sh and mounts or unmounts nothing itself"; else bad "CANON_ROOT or the unit drifted"; fi
 if [ "$(cd "$ROOT" && pwd -P)" != "$canon" ]; then
   : > "$W/log"; ( cd "$W" && bash "$SUT" --stage-only "$W/never" ) > "$W/out" 2>&1; rc=$?
   if [ "$rc" = 2 ] && ! has build && [ ! -e "$W/never" ] && grep -q 'not at the canonical build path' "$W/out"; then
@@ -196,22 +203,79 @@ if [ "$rc" = 2 ] && ! has publish && grep -q 'changed during the build' "$W/out"
 
 echo "15. the unit's own command (tools/host/smol-nightly.service ExecStart, heavy-run faked)"
 printf '#!/usr/bin/env bash\nwhile [ "$1" != -- ]; do shift; done; shift; echo "heavy-run cwd=$PWD" >> "$FAKE_LOG"; exec "$@"\n' > "$W/bin/heavy-run"; chmod +x "$W/bin/heavy-run"
-# sudo faked: no real bind here; the unit's canonical path is replaced by the fixture's own (a bind onto itself),
-# and the log shows the mount before the build and the umount after it, on success and on failure.
-printf '#!/usr/bin/env bash\n[ "$1" = -n ] || exit 9; shift; case "$1" in mkdir) exit 0 ;; mount|umount) echo "sudo $*" >> "$FAKE_LOG"; exit 0 ;; esac; exit 9\n' > "$W/bin/sudo"; chmod +x "$W/bin/sudo"
-cmd="$(sed -n 's/^ExecStart=//p' "$ROOT/tools/host/smol-nightly.service")"
-cmd="${cmd//\$\$/\$}"; cmd="${cmd//%h\/Projects\/dreamteam\/scripts\/heavy-run.sh/$W/bin/heavy-run}"; cmd="${cmd//\/home\/runner\/work\/smol\/smol/$Rp}"
+# Real binds, at the fixture's own canonical path C: a commit on main says so, as the unit checks main out.
+C="$(cd "$W" && pwd -P)/canon"; lockf="$R/.git/smol-publish.lock"
+( cd "$W/other" && git pull -q --ff-only origin main && mkdir -p tools/host && cp "$ROOT/tools/host/at_canonical.sh" tools/host/ \
+  && sed -i "s|^CANON_ROOT=.*|CANON_ROOT=\"$C\"|" tools/release_host.sh && git add tools && git commit -qm canon && git push -q origin HEAD:main ) || bad "fixture 15"
+# each build records where it runs, whether that is a mount in ITS namespace, and its uid
+export FAKE_ON_S3='echo "at $(pwd -P) $(mountpoint -q . && echo mounted || echo plain) uid $(id -u)" >> "$FAKE_LOG"; eval "${FAKE_THEN:-}"'
+cmd="$(sed -n 's/^ExecStart=//p' "$unit_file")"
+cmd="${cmd//\$\$/\$}"; cmd="${cmd//%h\/Projects\/dreamteam\/scripts\/heavy-run.sh/$W/bin/heavy-run}"
+printf '%s\n' "$cmd" > "$W/unit.sh"
 unit() { : > "$W/log"; ( cd "$R" && eval "$cmd" ) > "$W/out" 2>&1; echo $?; }
-( cd "$W/other" && git pull -q --ff-only origin main && echo u >> g && git commit -qam unit && git push -q origin HEAD:main )
+push_main() { ( cd "$W/other" && git pull -q --ff-only origin main && echo "$1" >> g && git commit -qam "$1" && git push -q origin HEAD:main ); }
+nomount() { ! grep -qsF " $C " /proc/[0-9]*/mountinfo; }   # in no process's namespace, so not in this one either
+sudo -n true 2>/dev/null || { : > "$W/out"; bad "no passwordless sudo here: the mount tests cannot run on this host"; }
 rc=$(unit)
 if [ "$rc" = 0 ] && has publish && [ "$(git -C "$R" rev-parse HEAD)" = "$(git -C "$W/origin.git" rev-parse main)" ]; then ok "fetch, checkout, build, publish under the handed-down lock"; else bad "rc $rc"; fi
-seq="$(grep -E '^(sudo|heavy-run|build c3|publish)' "$W/log" | awk '{print $1, $2}' | tr '\n' '|')"
-if [ "$seq" = "sudo mount|heavy-run cwd=$Rp|build c3|publish fake/repo|sudo umount|" ]; then ok "bind-mounted before the run, from the canonical path, unmounted after"; else bad "sequence $seq"; fi
-( cd "$W/other" && echo f >> g && git commit -qam fail && git push -q origin HEAD:main )
-rc=$( : > "$W/log"; ( cd "$R" && FAKE_FAIL=s3-cyd eval "$cmd" ) > "$W/out" 2>&1; echo $? )
-if [ "$rc" = 1 ] && ! has publish && [ "$(grep -c '^sudo umount' "$W/log")" = 1 ]; then ok "a failed build still unmounts (rc 1)"; else bad "rc $rc"; fi
-rc=$( : > "$W/log"; ( exec 9>>"$R/.git/smol-publish.lock"; flock 9; cd "$R" && eval "$cmd" ) > "$W/out" 2>&1; echo $? )
-if [ "$rc" = 75 ] && ! has build; then ok "the lock held: 75, no checkout"; else bad "rc $rc"; fi
+if has "^at $C mounted uid $(id -u)$"; then ok "built at the canonical path, on a real bind mount, as this user"; else bad "log: $(grep '^at' "$W/log")"; fi
+if nomount; then ok "no mount is left after the run"; else bad "a mount at $C is left"; fi
+push_main fail
+rc=$( : > "$W/log"; ( cd "$R" && export FAKE_FAIL=s3-cyd && eval "$cmd" ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 1 ] && has 'build s3-cyd' && ! has publish && nomount; then ok "a failed build: rc 1, no mount left"; else bad "rc $rc"; fi
+
+echo "15b. someone else's mount at the canonical path survives a good run, a failed one and a lock refusal"
+mkdir -p "$W/foreign" "$C"; echo theirs > "$W/foreign/marker"; sudo -n mount --bind "$W/foreign" "$C"
+theirs() { mountpoint -q "$C" && [ "$(cat "$C/marker" 2>/dev/null)" = theirs ] && [ "$(ls -A "$W/foreign")" = marker ]; }
+if theirs; then ok "(the other mount is there)"; else bad "fixture: no foreign mount"; fi
+rc=$(unit)
+if [ "$rc" = 0 ] && has publish && has "^at $C mounted" && theirs; then ok "a good run builds its own tree and leaves their mount"; else bad "rc $rc"; fi
+rc=$( : > "$W/log"; ( cd "$R" && export FAKE_FAIL=s3-cyd && eval "$cmd" ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 1 ] && has 'build s3-cyd' && theirs; then ok "a failed run leaves their mount"; else bad "rc $rc"; fi
+rc=$( : > "$W/log"; ( exec 9>>"$lockf"; flock 9; cd "$R" && eval "$cmd" ) > "$W/out" 2>&1; echo $? )
+if [ "$rc" = 75 ] && ! has build && theirs; then ok "the lock held: 75, no checkout, their mount stays"; else bad "rc $rc"; fi
+sudo -n umount "$C"
+
+echo "15c. two clones at once, each in its own namespace; a hard kill leaves no mount and no lock"
+git clone -q "$W/origin.git" "$W/two" 2>/dev/null; : > "$W/log"
+printf '/ONE\n' >> "$R/.git/info/exclude"; echo first > "$R/ONE"   # only the first clone has this (ignored) file
+( cd "$R" && export FAKE_THEN="touch $W/building; while [ ! -e $W/go ]; do sleep 0.1; done; cat ONE" && exec setsid bash "$W/unit.sh" ) > "$W/out1" 2>&1 & one=$!
+for _ in $(seq 100); do [ -e "$W/building" ] && break; sleep 0.1; done
+rc=$( ( cd "$W/two" && export FAKE_THEN='[ ! -e ONE ] && echo "two sees its own tree" >> "$FAKE_LOG"' && bash "$W/unit.sh" ) > "$W/out" 2>&1; echo $? )
+if [ -e "$W/building" ] && [ "$rc" = 0 ] && has 'two sees its own tree'; then ok "a second clone builds its own tree while the first is mid-build"; else bad "rc $rc"; fi
+touch "$W/go"; wait "$one"; rc=$?
+if [ "$rc" = 0 ] && grep -qx first "$W/out1" && nomount; then ok "the first still saw its own tree and finished"; else cp "$W/out1" "$W/out"; bad "rc $rc"; fi
+: > "$W/log"
+( cd "$R" && export FAKE_THEN="touch $W/building2; sleep 300" && exec setsid bash "$W/unit.sh" ) > "$W/out" 2>&1 & one=$!
+for _ in $(seq 100); do [ -e "$W/building2" ] && break; sleep 0.1; done
+held=free; flock -n "$lockf" true || held=held
+inns=plain; nomount || inns=mounted
+kill -KILL -- "-$one" 2>/dev/null; wait "$one" 2>/dev/null
+for _ in $(seq 50); do nomount && flock -n "$lockf" true && break; sleep 0.1; done
+if [ -e "$W/building2" ] && [ "$held $inns" = "held mounted" ] && ! has publish && nomount && flock -n "$lockf" true; then
+  ok "killed mid-build (SIGKILL): mounted and locked before, neither after"; else bad "before: $held $inns"; fi
+rc=$(unit)
+if [ "$rc" = 0 ] && has publish; then ok "the next run needs no cleanup"; else bad "rc $rc"; fi
+
+echo "15d. at_canonical.sh refuses when it cannot bind, and never hands over a lock it was not given"
+git clone -q "$W/origin.git" "$W/three" 2>/dev/null; echo x > "$W/afile"
+ac() { : > "$W/log"; ( cd "$W/three" && "$@" ) > "$W/out" 2>&1; echo $?; }
+sed -i "s|^CANON_ROOT=.*|CANON_ROOT=\"$W/afile/x\"|" "$W/three/tools/release_host.sh"
+rc=$(ac bash tools/host/at_canonical.sh bash -c 'echo ran >> "$FAKE_LOG"')
+if [ "$rc" = 2 ] && ! has ran; then ok "a canonical path that cannot be made: rc 2, the command never ran"; else bad "rc $rc"; fi
+sed -i "s|^CANON_ROOT=.*|CANON_ROOT=\"relative/x\"|" "$W/three/tools/release_host.sh"
+rc=$(ac bash tools/host/at_canonical.sh bash -c 'echo ran >> "$FAKE_LOG"')
+if [ "$rc" = 2 ] && ! has ran; then ok "an unusable CANON_ROOT: rc 2"; else bad "rc $rc"; fi
+( cd "$W/three" && git checkout -q -- tools )
+rc=$(ac bash tools/host/at_canonical.sh)
+if [ "$rc" = 2 ]; then ok "no command: rc 2"; else bad "rc $rc"; fi
+rc=$(ac env SMOL_PUBLISH_LOCK_FD=7 bash tools/host/at_canonical.sh bash -c 'echo ran >> "$FAKE_LOG"')
+if [ "$rc" = 2 ] && ! has ran; then ok "a lock descriptor that is not open: rc 2"; else bad "rc $rc"; fi
+rc=$(ac bash tools/host/at_canonical.sh bash -c 'echo "ran fd=${SMOL_PUBLISH_LOCK_FD:-none}" >> "$FAKE_LOG"; exit 7')
+if [ "$rc" = 7 ] && has 'ran fd=none'; then ok "the command's exit code comes through; no lock invented"; else bad "rc $rc"; fi
+unset FAKE_ON_S3
+
+echo "15e. the unit's checkout"
 echo keep > "$R/tmp-ignored"; echo '/tmp-ignored' >> "$R/.git/info/exclude"
 ( cd "$W/other" && echo tracked > tmp-ignored && git add tmp-ignored && git commit -qm collide && git push -q origin HEAD:main )
 rc=$(unit)

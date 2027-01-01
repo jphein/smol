@@ -4,15 +4,16 @@
 #
 # WHAT IS PUBLISHED. Exactly what pages.yml uploaded: the site/ directory of the commit, plus site/version.json
 # stamped from that commit by tools/stamp_site_version.py (gitignored; it exists only inside a publish), plus an
-# empty .nojekyll. The export is the commit's files as a checkout writes them (read-tree + checkout-index into a
-# private index), never the working tree, so an untracked or ignored file
-# (site/server.py's local saves, a stray build) can never ride along. .nojekyll matters twice: without it Pages
+# empty .nojekyll. The published tree is made from the commit's own site/ blobs in a private index, never from files
+# on disk: an untracked or ignored file (site/server.py's local saves, a stray build) can never ride along, and no
+# .gitattributes rule, line-ending setting or filter of this host can change a byte. .nojekyll matters twice: without it Pages
 # runs Jekyll, which drops _-prefixed paths, and since the legacy worker's sunset a branch site needs GitHub
 # Actions for the Jekyll build; with it the files deploy as they are.
 #
 # MAIN ONLY. It refuses unless HEAD is exactly the main that PAGES_REMOTE (origin) has when it starts (fetched
-# here) and no tracked file differs from HEAD, and again before the push unless that commit is still on main. The commit is built with git plumbing and a private index, so the checkout
-# never changes; its parent is the remote's gh-pages as it is now (a root commit when there is none), and its
+# here) and no tracked file differs from HEAD, and again before the push unless that commit is still on main (main
+# moving on during the run is fine, so a site change reverted in those seconds is live until the next run). The commit
+# is built with git plumbing and a private index, so the checkout never changes; its parent is the remote's gh-pages as it is now (a root commit when there is none), and its
 # message names the source commit, the site/ tree and a publish key over every input of the published files
 # (site/, the stamp script, names.rs, this script, the repository slug), which is what --if-changed compares. One run per clone
 # (a lock in the git dir); after the push the remote is read back.
@@ -84,19 +85,15 @@ fi
 
 work="$(mktemp -d "${TMPDIR:-/var/tmp}/publish-pages.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/tree"
-# The committed files as a checkout writes them (the workflow uploaded a checkout's site/), from a private index:
-# git archive would apply export-ignore and export-subst, which a checkout does not.
-( export GIT_INDEX_FILE="$work/src.index"
-  git read-tree "$head" \
-    && git ls-files -z -- site tools/stamp_site_version.py rust/clock/src/net/names.rs \
-       | git checkout-index -z --stdin --prefix="$work/tree/" ) || refuse "exporting site/ from ${head:0:12} failed"
-# A tracked symlink could point the .nojekyll or version.json write at a host file, and a directory symlink
-# would drop out of the index below: none are published.
-if [ -n "$(find "$work/tree/site" -type l -print -quit)" ]; then
-  refuse "site/ holds a symlink ($(cd "$work/tree" && find site -type l | head -3 | tr '\n' ' ')); not published"
-fi
-[ ! -e "$work/tree/site/.nojekyll" ] || refuse "site/.nojekyll is tracked; it is the publisher's to write"
+# Only regular files are published: a symlink or a submodule in site/ has no meaning on Pages.
+odd="$(git ls-tree -r "$head" -- site/ | awk '$1 != "100644" && $1 != "100755"')" || refuse "cannot list site/ of ${head:0:12}"
+[ -z "$odd" ] || refuse "site/ holds something that is not a regular file ($(cut -f2- <<<"$odd" | tr '\n' ' ')); not published"
+if git cat-file -e "$head:site/.nojekyll" 2>/dev/null; then refuse "site/.nojekyll is tracked; it is the publisher's to write"; fi
+# The stamp script runs on its own two inputs, as committed, and writes site/version.json beside them.
+mkdir -p "$work/tree/site" "$work/tree/tools" "$work/tree/rust/clock/src/net"
+for p in tools/stamp_site_version.py rust/clock/src/net/names.rs; do
+  git cat-file blob "$head:$p" > "$work/tree/$p" || refuse "cannot read $p of ${head:0:12}"
+done
 # The stamp reads its commit from GITHUB_SHA/GITHUB_REF_NAME when set (the archive has no .git); dirty is false.
 GITHUB_SHA="$head" GITHUB_REF_NAME=main GITHUB_REPOSITORY="$SLUG" python3 -I "$work/tree/tools/stamp_site_version.py" \
   || refuse "stamp_site_version.py failed"
@@ -104,15 +101,12 @@ python3 -I -c 'import json, sys
 v = json.load(open(sys.argv[1], encoding="utf-8"))
 sys.exit(0 if v.get("hash") == sys.argv[2][:7] and v.get("branch") == "main" else 1)' "$work/tree/site/version.json" "$head" \
   || refuse "site/version.json does not name ${head:0:7} on main"
-: > "$work/tree/site/.nojekyll"
 
+version_blob="$(git hash-object -w --no-filters "$work/tree/site/version.json")"
+empty_blob="$(git hash-object -w --stdin </dev/null)"
 export GIT_INDEX_FILE="$work/index"
-python3 -I -c 'import os, sys
-top = sys.argv[1]
-for d, _dirs, names in os.walk(top):
-    for n in names:
-        sys.stdout.write(os.path.relpath(os.path.join(d, n), top) + "\0")' "$work/tree/site" \
-  | git --work-tree="$work/tree/site" update-index --add -z --stdin
+git read-tree "$site_tree"
+git update-index --add --cacheinfo "100644,$version_blob,version.json" --cacheinfo "100644,$empty_blob,.nojekyll"
 tree="$(git write-tree)"
 unset GIT_INDEX_FILE
 commit="$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "pages: site/ from ${head:0:12}" -m "source: $head

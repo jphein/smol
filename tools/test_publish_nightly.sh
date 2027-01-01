@@ -24,7 +24,11 @@ bad() { printf '   FAIL %s\n' "$1"; fail=$((fail+1)); }
 cat > "$W/gh" <<'GH'
 #!/usr/bin/env bash
 REL="${FAKE_REL:?}"; echo "$*" >> "$REL.log"
-if [ "$1" = api ] && [ "$2" = -X ]; then rm -f "$REL/${4#fake://}"; exit 0; fi
+step() { # one change to the release is about to happen: FAKE_KILL_AT=<n> kills the whole run (SIGKILL) before the n-th
+  [ -n "${FAKE_KILL_AT:-}" ] || return 0
+  echo x >> "$REL.steps"; [ "$(wc -l < "$REL.steps")" -lt "$FAKE_KILL_AT" ] || kill -KILL 0
+}
+if [ "$1" = api ] && [ "$2" = -X ]; then step; rm -f "$REL/${4#fake://}"; exit 0; fi
 if [ "$1" = api ] && [ "$2" = --paginate ]; then
   [ -n "${FAKE_LIST_FAIL:-}" ] && exit 1
   for f in "$REL"/*; do [ -e "$f" ] || continue
@@ -39,6 +43,8 @@ case "$1 $2" in
     while [ $# -gt 0 ]; do
       case "$1" in --repo) shift 2; continue ;; --clobber) shift; continue ;; esac
       n="$(basename "$1")"
+      if [ -e "$REL/$n" ]; then step; rm -f "${REL:?}/${n:?}"; fi   # --clobber deletes, then uploads
+      step
       if [ "$n" = "${FAKE_CORRUPT:-}" ]; then echo corrupted > "$REL/$n"; else cp "$1" "$REL/"; fi
       shift
     done ;;
@@ -171,6 +177,29 @@ printf 'different bytes\n' > "$W/s/s3/smol-s3-cyd-$S.bin"; before="$(snapshot)";
 stage "$W/s"; fresh_release; "$PUB" "$W/s" >/dev/null 2>&1
 m=$(grep -n "DELETE fake://SHA256SUMS-2026-10-01" "$FAKE_REL.log" | cut -d: -f1); i=$(grep -n "DELETE fake://smol-c3-2026-10-01" "$FAKE_REL.log" | head -1 | cut -d: -f1)
 [ -n "$m" ] && [ -n "$i" ] && [ "$m" -lt "$i" ] && ok "prune: the manifest is deleted before the set's images" || bad "prune order: manifest@$m image@$i"
+
+# 12. SIGKILL before every single change to the release: no half-published set. A set is published when its
+#     SHA256SUMS-<stamp> exists, so at every point each such manifest must name only assets that are there, this run's
+#     must verify, and plain SHA256SUMS is the old one, this run's, or absent. The next run then commits the set.
+killed=0; broken=""; stuck=""; k=1; rc=1
+while [ "$k" -le 60 ]; do
+  stage "$W/s"; fresh_release; : > "$FAKE_REL.steps"
+  FAKE_KILL_AT="$k" setsid -w bash "$PUB" "$W/s" >"$W/out" 2>&1; rc=$?
+  [ "$rc" = 0 ] && break
+  killed=$((killed+1))
+  for m in "$FAKE_REL"/SHA256SUMS-*; do
+    t="${m##*/SHA256SUMS-}"
+    if [ "$t" = "$S" ]; then ( cd "$FAKE_REL" && sha256sum -c "SHA256SUMS-$S" >/dev/null 2>&1 ) || broken+="$k:$t "
+    else [ -e "$FAKE_REL/smol-c3-$t.bin" ] && [ -e "$FAKE_REL/smol-c3-$t.bin.NOTES.md" ] || broken+="$k:$t "; fi
+  done
+  if [ -e "$FAKE_REL/SHA256SUMS" ] && [ "$(cat "$FAKE_REL/SHA256SUMS")" != "previous sums" ]; then
+    cmp -s "$FAKE_REL/SHA256SUMS" "$FAKE_REL/SHA256SUMS-$S" || broken+="$k:plain "; fi
+  "$PUB" "$W/s" >"$W/out" 2>&1 && ( cd "$FAKE_REL" && sha256sum -c SHA256SUMS >/dev/null 2>&1 ) && cmp -s "$FAKE_REL/SHA256SUMS" "$FAKE_REL/SHA256SUMS-$S" || stuck+="$k "
+  k=$((k+1))
+done
+[ "$killed" -ge 17 ] && [ "$rc" = 0 ] && ok "killed before each of the run's $killed changes, one run per change" || bad "kill sweep: $killed kills, last rc $rc"
+[ -z "$broken" ] && ok "at every kill point each manifest on the release names only what is there" || bad "half-published at step:set $broken"
+[ -z "$stuck" ] && ok "after every kill the next run commits the set" || bad "the next run did not commit after step $stuck"
 
 # 7. the real manifests
 real="$(bash "$ROOT/tools/release_targets.sh" --expected)"

@@ -4,16 +4,21 @@
 #   * the builds are tools/release_targets.sh with the workflow's three target groups, each staged in its own
 #     set directory as the build jobs' upload-artifact steps did (riscv-artifacts, riscv-gui-artifacts,
 #     s3-artifact), the GUI credential assertion sabotage-tested first as that job did;
-#   * the publish is tools/publish_nightly.sh, unchanged: one complete set or nothing, the same asset names, the
-#     per-run SHA256SUMS-<date>-g<hash> manifest and the plain SHA256SUMS copy (docs/RELEASES.md).
+#   * the publish is tools/publish_nightly.sh, unchanged: the same asset names, the per-run
+#     SHA256SUMS-<date>-g<hash> manifest and the plain SHA256SUMS copy (docs/RELEASES.md). A release has no atomic
+#     swap, so a killed publish can leave images without a manifest; a set counts as published only when its
+#     manifest exists, and that is written after every image is verified (test_publish_nightly.sh kills it before
+#     every change to the release).
 # Run it through the heavy-job queue on a gate host (serialhub):
-#   ~/Projects/dreamteam/scripts/heavy-run.sh --who <lane> -- bash tools/release_host.sh
+#   ~/Projects/dreamteam/scripts/heavy-run.sh --who <lane> -- bash tools/host/at_canonical.sh bash tools/release_host.sh
 #
 # MAIN ONLY (#571). It publishes the PUBLIC nightly, so it refuses unless HEAD is exactly the main that
 # RELEASE_REMOTE (origin) has when the run starts (fetched here, never a stale local ref), and again right
 # before the publish unless the built commit is still on origin's main. Main moving on during a build does
 # not stop the publish of the commit it started from, as with the workflow (which published the commit it
-# checked out); main rewritten away from it does. The working tree must be clean,
+# checked out); main rewritten away from it does. What follows from that: if main reverts a bad commit while that
+# commit is building, tonight's nightly still carries it and the next one does not. To pull it sooner, run this
+# again on the new main. The working tree must be clean,
 # untracked files included: release_targets.sh reads the targets/ manifests and runs the tools/ scripts from
 # this tree, not from the archive. --stage-only DIR builds and stages into DIR (new or empty) and never
 # publishes, from any ref: that is how a build change is tried.
@@ -22,7 +27,7 @@
 # "latest", which was 4.7.0 on 2026-12-22; pinned here so a host build is repeatable), the riscv32imc and
 # riscv32imac rustup targets, and 'rustc +esp' at tools/build_hand.sh's XTENSA_PIN after sourcing ESP_EXPORT.
 #
-# Usage: tools/release_host.sh [--stage-only DIR]   (from the clone bind-mounted at /home/runner/work/smol/smol)
+# Usage: tools/host/at_canonical.sh bash tools/release_host.sh [--stage-only DIR]   (it runs only at CANON_ROOT)
 # Env: RELEASE_REMOTE (origin), GH_REPO (jphein/smol), ESP_EXPORT (~/export-esp.sh), TMPDIR.
 # Exit: 0 published (or staged) · 1 a build or the publish failed (publish_nightly commits nothing on failure)
 #       · 2 refused, nothing published (lock, ref, tree, toolchain, usage; or HEAD, the tree or main changed
@@ -39,18 +44,17 @@ export GH_REPO="${GH_REPO:-jphein/smol}"
 refuse() { echo "release_host: REFUSING: $* (nothing published)" >&2; exit 2; }
 say() { echo "release_host: $*"; }
 
-# ── the canonical build path (Sen 16:2x 12-22, Flow 0d3d5064) ──────────────────────────────────────
+# ── the canonical build path (Flow 0d3d5064) ──────────────────────────────────────
 # The image is a function of the ABSOLUTE path the tree is built at: rust/clock's path dependencies carry it
 # into cargo's SourceId and from there into unit hashes and the layout (tools/repro_at_canonical.sh, #327).
 # Actions built every published nightly at /home/runner/work/smol/smol, so every build here runs at that same
 # path, with the clone BIND-MOUNTED there (a symlink does not count: cargo canonicalizes, and so does pwd -P).
-# tools/host/smol-nightly.service does the bind and unmounts it; by hand (passwordless sudo, as on serialhub):
-#   sudo mkdir -p $CANON_ROOT && sudo mount --bind <clone> $CANON_ROOT && cd $CANON_ROOT
-#   bash tools/release_host.sh --stage-only DIR; cd /; sudo umount $CANON_ROOT
+# tools/host/at_canonical.sh does the bind, for this run only (a private mount namespace: nothing to unmount), and
+# reads the path from the line below. The unit uses it, and so does a run by hand (passwordless sudo, as on serialhub).
 # Checked before anything else, the lock included: a build anywhere else refuses.
 CANON_ROOT="/home/runner/work/smol/smol"
 real="$(pwd -P)" || refuse "cannot read the physical path of $ROOT"
-[ "$real" = "$CANON_ROOT" ] || refuse "this tree is at $real, not at the canonical build path $CANON_ROOT: bind-mount the clone there (a symlink does not count); a build anywhere else is not the published bytes"
+[ "$real" = "$CANON_ROOT" ] || refuse "this tree is at $real, not at the canonical build path $CANON_ROOT: run it through tools/host/at_canonical.sh (a symlink does not count); a build anywhere else is not the published bytes"
 
 stage_only=""
 case "$#:${1:-}" in
