@@ -173,7 +173,10 @@ while IFS= read -r line; do
             || bad "$label  [state '$state', merged=$merged]"
         fi ;;
       branch-absent)
-        if [ -n "$(git -C "$REPO_ROOT" ls-remote --heads origin "$a1" 2>/dev/null)" ]; then
+        # an unread remote prints nothing, as an absent branch does: only git's exit code tells them apart
+        if ! heads="$(git -C "$REPO_ROOT" ls-remote --heads origin "$a1" 2>/dev/null)"; then
+          bad "$label  [could not check '$a1' on origin — a vacuous pass is not a pass]"
+        elif [ -n "$heads" ]; then
           bad "$label  [branch still exists on origin]"
         else ok "$label"; fi ;;
       file-exists)
