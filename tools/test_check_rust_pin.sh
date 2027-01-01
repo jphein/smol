@@ -12,6 +12,7 @@ cat > "$W/bin/rustup" <<'F'
 #!/usr/bin/env bash
 case "$*" in
   "toolchain install "*) echo "$*" >> "$FAKE_LOG"; [ -z "${FAKE_NO_INSTALL:-}" ] ;;
+  "component list --installed --toolchain 1.101.0") [ -n "${FAKE_HAVE:-}" ] && printf '%s\n' $FAKE_HAVE ;;
   "target list --installed") printf '%s\n' ${FAKE_TARGETS:-riscv32imac-unknown-none-elf riscv32imc-unknown-none-elf} ;;
   *) exit 9 ;;
 esac
@@ -35,6 +36,23 @@ toolchain install 1.101.0 --no-self-update --profile minimal -t riscv32imac-unkn
 t 1 "the pin is 1.101.0" "rustc answers 1.100.1 (an override, or the host's stable)" FAKE_RUSTC=1.100.1
 t 1 'could not install' "the release cannot be installed" FAKE_NO_INSTALL=1
 t 1 'riscv32imc-unknown-none-elf is not installed' "a target is missing" FAKE_TARGETS=riscv32imac-unknown-none-elf
+std=rust-std-riscv32im; all="rustc-x86_64-unknown-linux-gnu rust-src ${std}c-unknown-none-elf ${std}ac-unknown-none-elf"
+t 0 'rustc 1.101.0' "all of it installed and the dist server down: passes" FAKE_NO_INSTALL=1 "FAKE_HAVE=$all"
+[ ! -s "$W/log" ] && ok "nothing is installed when nothing is missing" || bad "installs: $(cat "$W/log")"
+for gone in rust-src "${std}c-unknown-none-elf"; do
+  t 1 'could not install' "$gone missing and the dist server down: refused" FAKE_NO_INSTALL=1 "FAKE_HAVE=${all/$gone/}"
+  t 0 'rustc 1.101.0' "$gone missing: installed" "FAKE_HAVE=${all/$gone/}"
+  [ "$(grep -c "^toolchain install 1.101.0 " "$W/log")" = 1 ] && ok "one install, for the file that needs $gone" || bad "installs: $(cat "$W/log")"
+done
+c6="$W/t/targets/c6-watch/rust-toolchain.toml"
+sed -i 's/^targets = .*/targets = [\n  "riscv32imac-unknown-none-elf",\n]/' "$c6"
+t 1 "'targets' of targets/c6-watch" "a targets array over several lines is refused, not read as empty" A=1
+files 1.101.0 1.101.0; sed -i 's/^components = .*/components = [\n  "rust-src",\n]/' "$c6"
+t 1 "'components' of targets/c6-watch" "a components array over several lines is refused" A=1
+files 1.101.0 1.101.0; sed -i '/^targets/d' "$c6"
+t 1 "'targets' of targets/c6-watch" "a file without targets is refused" A=1
+files 1.101.0 1.101.0; sed -i '/^components/d; s/^targets.*/& # one [only]/' "$c6"
+t 0 'rustc 1.101.0' "no components, and a comment with brackets after targets: fine" A=1
 files stable 1.101.0;  t 1 "not one exact release" "rust/clock rides stable" A=1
 [ ! -s "$W/log" ] && ok "a channel that is not exact is never passed to rustup" || bad "installs: $(cat "$W/log")"
 files 1.101.0 stable;  t 1 "not one exact release" "targets/c6-watch rides stable" FAKE_RUSTC=1.101.0
