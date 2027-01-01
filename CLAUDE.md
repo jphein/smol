@@ -34,9 +34,9 @@ The steps the retired workflows ran, and where each one runs now:
 | `xtensa-spike.yml` (a runner-provisioning spike, not a gate) | retired with Actions; the S3 builds in `tools/gate.sh hand` |
 | `status-check.yml` (weekly #148 re-test) | `tools/status_check.sh` by hand after any #148 edit (DOC-UPKEEP step 3) |
 
-Two workflows publish and do not gate: `release-targets.yml` (the public nightly) and `pages.yml` (the
-site). Both move to a lane host (Flow 0d3d5064); the workflows are deleted, and Actions turned off on this
-repo, only after one host-side release and one host-side Pages publish have been read back.
+Two more workflows published and did not gate: `release-targets.yml` (the public nightly) and `pages.yml`
+(the site). Both jobs run from a lane host since 2027-01-01 (Flow 0d3d5064). The workflows are deleted (#634)
+and Actions is off on this repo, so a workflow file added here does nothing.
 
 ### Publishing from a host
 
@@ -57,7 +57,8 @@ any build. `--stage-only DIR` tries a build from any ref without publishing. Tes
 
 `publish_pages.sh` commits `site/` of origin's main (the committed blobs, no attributes applied), the stamped `version.json` and
 an empty `.nojekyll` to `gh-pages` with git plumbing; Pages serves branch `gh-pages`, path `/`. Without
-`.nojekyll` a branch site needs Actions for its Jekyll build. Tests: `tools/test_publish_pages.sh`.
+`.nojekyll` a branch site needs Actions for its Jekyll build. With it the push deploys while Actions is off
+(read back 2027-01-01: live about 10 s after the push). Tests: `tools/test_publish_pages.sh`.
 
 Host setup (serialhub, once): espflash 4.7.0 from its release zip, sha256 checked, into `~/.cargo/bin`;
 `git clone` the repo to `~/srv/wt/smol-nightly` and `~/srv/wt/smol-pages` (the latter with
@@ -69,7 +70,7 @@ Host setup (serialhub, once): espflash 4.7.0 from its release zip, sha256 checke
 
 ### The Xtensa toolchain on a gate host
 
-serialhub has it (installed 2026-12-20). On a new host use the same pins as `release-targets.yml`:
+serialhub has it (installed 2026-12-20). On a new host use these pins:
 espup 0.17.1, `espup install --toolchain-version 1.95.0.0 --targets esp32s3 --export-file
-~/export-esp.sh`. Bump `XTENSA_PIN` in `tools/build_hand.sh`, this file and `release-targets.yml`
+~/export-esp.sh`. Bump `XTENSA_PIN` in `tools/build_hand.sh` and this file
 together.

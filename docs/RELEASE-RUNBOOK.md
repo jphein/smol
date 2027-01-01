@@ -227,8 +227,8 @@ healthy, then the next. The tooling enforces the shape; the discipline is yours.
 
 ### 7.1 Manual cut vs a tag-triggered workflow
 
-**No workflow in this repo has a tag trigger** — `git grep 'tags:' -- .github/workflows/` returns
-nothing. `release-targets.yml` is `workflow_dispatch` + a nightly `schedule`.
+**Nothing in this repo runs on a tag.** GitHub Actions is off and the last workflows were deleted on
+2027-01-01 (#634). The nightly runs from a host timer, `tools/host/smol-nightly.timer` (07:47 UTC).
 
 The argument against adding one was in `fw-gate.yml`'s own trigger comment (that workflow was retired
 2026-12-20; main is gated by the merge gate on serialhub, CLAUDE.md): `'**'` was branches-only **because** *"a release tag should not spend forty minutes re-running a gate that
