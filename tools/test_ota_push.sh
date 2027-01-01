@@ -43,6 +43,9 @@ push() { # case-name [--signal SIG] args...   leaves the exit code in $rc
   T="$W/$1"; shift
   mkdir -p "$T/tools" "$T/.cargo" "$T/shm" "$T/other"
   cp "$SRC" "$T/tools/ota_push.sh"
+  # The real manifest, unless a case brings its own (or none).
+  if [ -n "${MANIFEST:-}" ]; then printf "$MANIFEST" > "$T/target.toml"
+  elif [ -z "${NO_MANIFEST:-}" ]; then cp "$ROOT/targets/c6-watch/target.toml" "$T/target.toml"; fi
   printf '[env]\nMQTT_BROKER="192.0.2.1:1883"\nOTA_URL="http://192.0.2.1:8000/watch.bin"\n' > "$T/.cargo/config.toml"
   rm -rf "$W/served" "$W"/*.args; mkdir "$W/served"
   local sig=""
@@ -84,6 +87,44 @@ else
 fi
 if [ -d "$T/tmp" ] && [ -z "$(leftovers)" ]; then ok "a finished push leaves no build files and no key file"
 else bad "a finished push left files behind (or never got that far): $(leftovers | tr '\n' ' ')"; fi
+
+if [ "$(tr -cd '|' < "$W/m" | wc -c)" = 2 ]; then ok "a plain push signs three fields, no target id"
+else bad "a plain push signed '$(cat "$W/m")'"; fi
+
+# #610: --bind-target signs the board's id as a 4th field. The firmware's own id is held to the same
+# target.toml by tools/check_ota_targets.py, so the two sides read one list.
+push bind --bind-target
+id="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["name"])' "$ROOT/targets/c6-watch/target.toml")"
+mf="$W/served/watch.bin.manifest"
+if [ $rc = 0 ] && [ -f "$mf" ]; then
+  sed -n 1p "$mf" | tr -d '\n' > "$W/m"
+  sed -n 2p "$mf" | xxd -r -p > "$W/sig"
+  want="$(stat -c %s "$W/served/watch.bin")|$(sha256sum "$W/served/watch.bin" | cut -d' ' -f1)|$id"
+  if [ -n "$id" ] && [ "$(cut -d'|' -f2- "$W/m")" = "$want" ]; then
+    ok "--bind-target adds the id from target.toml as the 4th field"; else bad "--bind-target signed '$(cat "$W/m")'"; fi
+  if openssl pkeyutl -verify -rawin -pubin -inkey "$W/pub.pem" -in "$W/m" -sigfile "$W/sig" >/dev/null 2>&1; then
+    ok "the signature covers the target id"; else bad "--bind-target: the signature does not cover the manifest line"; fi
+else
+  bad "--bind-target: rc $rc, $(tail -n 1 "$T/out")"; bad "--bind-target served no manifest to verify"
+fi
+
+# Every one of these must stop before the build: nothing built, uploaded or announced.
+refused() { # label
+  if [ $rc = 2 ] && grep -q 'ota_push: --bind-target' "$T/out" && [ ! -f "$W/fambuild.args" ] && [ -z "$(ls "$W/served")" ] && [ ! -f "$W/ssh.args" ]; then
+    ok "$1"; else bad "$1: rc $rc, $(tail -n 1 "$T/out")"; fi
+}
+push bindannounce --bind-target --announce-only
+refused "--bind-target with --announce-only is refused: that run signs nothing"
+push bindclear --clear --bind-target
+refused "--bind-target with --clear is refused: that run signs nothing"
+NO_MANIFEST=1 push bindnofile --bind-target
+refused "--bind-target without a target.toml is refused"
+MANIFEST='chip = "esp32c6"\n[other]\nname = "c6-watch"\n' push bindnoname --bind-target
+refused "--bind-target ignores a name in another table and refuses"
+MANIFEST='name = "c6|watch"\n' push bindbar --bind-target
+refused "--bind-target refuses an id with a bar in it"
+MANIFEST='name = "c6-watch-x"\n' push bindlong --bind-target
+refused "--bind-target refuses an id of 10 characters, over what the watch accepts"
 
 push features --features story
 if [ $rc = 0 ] && [ "$(cat "$W/fambuild.args" 2>/dev/null)" = "build --release --bin esp32c6-watch --features story" ]; then
