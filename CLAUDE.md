@@ -51,7 +51,7 @@ sudo; nothing to unmount). By hand: `tools/host/at_canonical.sh bash tools/relea
 Otherwise it is the workflow's runner, nothing more: the same three target groups through
 `tools/release_targets.sh`, the GUI credential selftest (on an archive copy), and the unchanged
 `tools/publish_nightly.sh` (same names, same SHA256SUMS manifests). Main only, clean tree, pinned
-toolchains (espflash 4.7.0, riscv32imc + riscv32imac, `rustc +esp` at `XTENSA_PIN`), else exit 2 before
+toolchains (espflash 4.7.0, the Rust release `rust-toolchain.toml` pins, `rustc +esp` at `XTENSA_PIN`), else exit 2 before
 any build. `--stage-only DIR` tries a build from any ref without publishing. Tests:
 `tools/test_release_host.sh`.
 

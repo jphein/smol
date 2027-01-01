@@ -1122,6 +1122,16 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_publish_nightly"
   fi
 
+  # The riscv images depend on the compiler, so the tree pins one exact release and the rustc that builds must be it.
+  step "the pinned Rust release (rust-toolchain.toml)"
+  for t in test_check_rust_pin check_rust_pin; do
+    if out=$(bash "$ROOT/tools/$t.sh" 2>&1); then
+      printf '%s\n' "$out" | tail -1; ok "$t"
+    else
+      printf '%s\n' "$out" | sed 's/^/        /'; bad "$t"
+    fi
+  done
+
   # Flow 0d3d5064: the nightly and the site publish from a lane host, off Actions. release_host.sh refuses
   # off main, on a dirty tree or off the toolchain pins before any build and publishes only a complete
   # staging; publish_pages.sh commits exactly site/ + version.json + .nojekyll to gh-pages from main.

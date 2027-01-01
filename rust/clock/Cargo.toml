@@ -7,8 +7,8 @@ edition = "2024"
 # LOWERED 1.96 -> 1.95 by #347 Part 2, because 1.96 was blocking a supported target and had no
 # reason to be there.
 #
-# It is a FLOOR, not a pin: the C3/C5/C6 builds and every gate run on `stable` (1.97.1 today, per
-# rust-toolchain.toml's ride-stable policy), and lowering a floor cannot change what they compile.
+# It is a FLOOR, not a pin: the C3/C5/C6 builds and every gate run on the release that
+# rust-toolchain.toml pins, and lowering a floor cannot change what they compile.
 # What it changes is the ONE toolchain that sits below it — espup's Xtensa fork, which is the only
 # rustc that can target `xtensa-esp32s3-none-elf` and is pinned at **1.95.0.0** (byte-identical on
 # katana and familiar; the two upgrade in lockstep or a reproducible build stops being one).

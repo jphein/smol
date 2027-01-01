@@ -112,6 +112,14 @@ git -C "$ROOT" archive HEAD | tar -x -C "$WORK/tree"
 CI_PROVISION_FIXED_KEY=1 bash "$WORK/tree/tools/ci_provision.sh" "$WORK/tree/rust/clock" >/dev/null   # deterministic release placeholder (#44 repro + #394)
 CLOCK="$WORK/tree/rust/clock"
 
+# The compiler is part of the image: a riscv build runs only with the release this commit pins. Checked in the tree
+# that is built; an esp32s3-only run uses the esp fork alone and needs no riscv toolchain.
+for m in "${MANIFESTS[@]}"; do
+  [ "$(tget "$m" chip)" != esp32s3 ] || continue
+  bash "$WORK/tree/tools/check_rust_pin.sh" "$WORK/tree" || exit 2
+  break
+done
+
 # shellcheck source=repro_build.sh
 . "$ROOT/tools/repro_build.sh"
 

@@ -88,11 +88,11 @@ REPRO_FLEET_FEATURES="${REPRO_FLEET_FEATURES:-espnow,cast,io}"
 
 # Resolve the rustc sysroot for the toolchain that will ACTUALLY build — rustup picks it from
 # the crate's rust-toolchain.toml, so this MUST be evaluated inside the crate dir (from home it
-# would return `stable`, not the pinned 1.96.1, and the remap prefix would miss the build-std
+# would return `stable`, not the pinned release, and the remap prefix would miss the build-std
 # paths). Arg $1 = crate dir (default ".").
 # ⚠️ #413 2B: THE TOOLCHAIN MUST BE THE ONE THAT WILL ACTUALLY BUILD, and for a non-default chip
 # that is NOT what rust-toolchain.toml resolves to. `rustc --print sysroot` in the crate dir picks
-# up `channel = "stable"`; an S3 build runs on espup's `esp` fork, whose sysroot is a DIFFERENT
+# up the pinned release; an S3 build runs on espup's `esp` fork, whose sysroot is a DIFFERENT
 # path. Remapping stable's sysroot while build-std compiles `core` out of the esp fork's would
 # leave the fork's absolute paths un-remapped in the image — reproducibility silently broken for
 # the S3 while the C3 stayed perfect, which is the worst shape this file has.
