@@ -21,12 +21,15 @@ list() { # key, file
   [ -n "$v" ] || ! grep -q "^[[:space:]]*$1 *=" "$TREE/$2" || no "cannot read '$1' of $2: write it as one line, $1 = [\"…\"]"
   printf '%s' "$v"
 }
-# True when release $ch is installed with every target and component this file names.
+# True when release $ch is installed with every target and component this file names. rustup lists a component as its
+# name, or its name and the host triple; a longer name that starts the same is another component (rust-docs-json is not
+# rust-docs). cargo is in every release, and nothing else is listed as cargo-*, so its line gives the triple.
 complete() {
-  local have x
+  local have host x
   have="$(rustup component list --installed --toolchain "$ch" 2>/dev/null)" || return 1
   for x in ${targets//,/ }; do grep -qx "rust-std-$x" <<<"$have" || return 1; done
-  for x in ${comps//,/ }; do grep -qE "^$x(-|\$)" <<<"$have" || return 1; done
+  host="$(sed -n 's/^cargo-//p' <<<"$have")"
+  for x in ${comps//,/ }; do grep -qxF -e "$x" -e "$x-$host" <<<"$have" || return 1; done
 }
 pin=""
 for d in rust/clock targets/c6-watch; do
