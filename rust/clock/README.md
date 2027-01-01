@@ -165,7 +165,7 @@ Two more non-obvious flags that were required to link:
 
 ### Toolchain / build config
 
-* `rust-toolchain.toml` pins Rust `1.96.1` + target `riscv32imc-unknown-none-elf`
+* `rust-toolchain.toml` pins one exact Rust release + target `riscv32imc-unknown-none-elf`
   (the stock RISC-V target — no Xtensa compiler fork needed for the C3).
 * `.cargo/config.toml` sets the target, `build-std = ["core", "alloc"]`, and the
   esp-hal linker script (`-Tlinkall.x`).
@@ -541,7 +541,7 @@ re-check the I²C wiring and the 72×40 vertical-offset calibration note above.
 ```
 rust/clock/
 ├── Cargo.toml            # pinned deps + feature flags (default / wifi / espnow)
-├── rust-toolchain.toml   # rustc 1.96.1 + riscv32imc target
+├── rust-toolchain.toml   # pinned rustc + riscv32imc target
 ├── .cargo/config.toml    # target, build-std, linker scripts, host-cc workaround
 └── src/
     ├── main.rs           # entry, display, mode dispatcher + unified render loop

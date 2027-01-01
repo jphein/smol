@@ -24,8 +24,9 @@
 # publishes, from any ref: that is how a build change is tried.
 #
 # TOOLCHAINS, checked before any build (the workflow's pins): espflash at ESPFLASH_PIN (the workflow took
-# "latest", which was 4.7.0 on 2026-12-22; pinned here so a host build is repeatable), the riscv32imc and
-# riscv32imac rustup targets, and 'rustc +esp' at tools/build_hand.sh's XTENSA_PIN after sourcing ESP_EXPORT.
+# "latest", which was 4.7.0 on 2026-12-22; pinned here so a host build is repeatable), the
+# Rust release rust-toolchain.toml pins, installed beside the host's own if missing (tools/check_rust_pin.sh), and
+# 'rustc +esp' at tools/build_hand.sh's XTENSA_PIN after sourcing ESP_EXPORT.
 #
 # Usage: tools/host/at_canonical.sh bash tools/release_host.sh [--stage-only DIR]   (it runs only at CANON_ROOT)
 # Env: RELEASE_REMOTE (origin), GH_REPO (jphein/smol), ESP_EXPORT (~/export-esp.sh), TMPDIR.
@@ -97,10 +98,7 @@ XTENSA_PIN="$(sed -n 's/^XTENSA_PIN="\([^"]*\)"$/\1/p' tools/build_hand.sh)"
 [ -n "$XTENSA_PIN" ] || refuse "cannot read XTENSA_PIN from tools/build_hand.sh"
 ef="$(espflash --version 2>/dev/null | awk 'NR==1 {print $2}')" || ef=""
 [ "$ef" = "$ESPFLASH_PIN" ] || refuse "espflash reports '${ef:-none}', pinned is $ESPFLASH_PIN"
-installed="$(rustup target list --installed 2>/dev/null)" || refuse "cannot list rustup targets"
-for t in riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf; do
-  grep -qx "$t" <<<"$installed" || refuse "rustup target $t is not installed"
-done
+rust="$(bash tools/check_rust_pin.sh "$ROOT")" || refuse "the riscv compiler is not the pinned one (the line above says how)"
 [ -r "$ESP_EXPORT" ] || refuse "no esp export file at $ESP_EXPORT (espup install --export-file)"
 # Sourced in a fresh 'bash -e', so a failing line anywhere in the export file stops it (errexit is not
 # suspended there, as it would be in a sourcing on the left of ||).
@@ -109,7 +107,7 @@ done
 esp="$(bash -e -c 'set +u; . "$1" >/dev/null 2>&1; set -u; rustc +esp -vV 2>/dev/null' _ "$ESP_EXPORT" \
   | sed -n 's/.*(\(1\.[0-9.]*\))$/\1/p' | tail -1)" || refuse "sourcing $ESP_EXPORT or running rustc +esp failed"
 [ "$esp" = "$XTENSA_PIN" ] || refuse "rustc +esp reports '${esp:-unreadable}', pinned is $XTENSA_PIN"
-say "ref ${head:0:12}, espflash $ef, esp $esp, riscv targets present"
+say "ref ${head:0:12}, espflash $ef, esp $esp, ${rust#check_rust_pin: }"
 
 # ── stage ───────────────────────────────────────────────────────────────────────────────────────────
 work="$(mktemp -d "${TMPDIR:-/var/tmp}/release-host.XXXXXX")"

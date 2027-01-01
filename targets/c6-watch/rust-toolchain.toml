@@ -1,4 +1,5 @@
 [toolchain]
-channel    = "stable"
+# The same release as rust/clock/rust-toolchain.toml, which says why; change both together.
+channel    = "1.101.0"
 components = ["rust-src"]
 targets = ["riscv32imac-unknown-none-elf"]

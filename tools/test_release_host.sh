@@ -28,11 +28,15 @@ echo "espflash ${FAKE_ESPFLASH:-4.7.0}"
 EOF
 cat > "$W/bin/rustup" <<'EOF'
 #!/usr/bin/env bash
-[ "$*" = "target list --installed" ] || exit 9
-printf '%s\n' ${FAKE_TARGETS:-x86_64-unknown-linux-gnu riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf}
+case "$*" in
+  "target list --installed") printf '%s\n' ${FAKE_TARGETS:-x86_64-unknown-linux-gnu riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf} ;;
+  "toolchain install 1.101.0 "*) ;;
+  *) exit 9 ;;
+esac
 EOF
 cat > "$W/bin/rustc" <<'EOF'
 #!/usr/bin/env bash
+[ "$*" = --version ] && { echo "rustc ${FAKE_RUSTC:-1.101.0} (4fe83d837 2026-12-22)"; exit 0; }
 [ "$1" = +esp ] || exit 9
 # the real shape (serialhub, 12-22): the fork version is the parenthesised last field; release: says nightly
 echo "rustc 1.95.0-nightly (95e5bda86 2026-04-15) (${FAKE_ESP:-1.95.0.0})"; echo "release: 1.95.0-nightly"
@@ -46,6 +50,8 @@ git clone -q "$W/origin.git" "$W/repo" 2>/dev/null
 R="$W/repo"
 mkdir -p "$R/tools" "$R/targets/c6-watch"
 cp "$SUT" "$R/tools/release_host.sh"
+cp "$ROOT/tools/check_rust_pin.sh" "$R/tools/"; mkdir -p "$R/rust/clock"
+printf '[toolchain]\nchannel = "1.101.0"\ntargets = ["riscv32imc-unknown-none-elf", "riscv32imac-unknown-none-elf"]\n' | tee "$R/rust/clock/rust-toolchain.toml" > "$R/targets/c6-watch/rust-toolchain.toml"
 # The fixture stands at its own canonical path: the copy's CANON_ROOT is the fixture's physical path (case 0 proves
 # the shipped value and the refusal anywhere else).
 Rp="$(cd "$R" && pwd -P)"
@@ -135,7 +141,7 @@ if [ "$rc" = 2 ] && ! has build; then ok "untracked manifest refused"; else bad 
 rm -rf "$R/targets/new"
 
 echo "6. toolchains off the pins: refused before any build"
-for c in FAKE_ESPFLASH=4.6.0 FAKE_ESP=1.94.0.0 "FAKE_TARGETS=riscv32imc-unknown-none-elf"; do
+for c in FAKE_ESPFLASH=4.6.0 FAKE_ESP=1.94.0.0 FAKE_RUSTC=1.100.1 "FAKE_TARGETS=riscv32imc-unknown-none-elf"; do
   rc=$(run env "$c" bash tools/release_host.sh)
   if [ "$rc" = 2 ] && ! has build; then ok "$c refused"; else bad "$c rc $rc"; fi
 done

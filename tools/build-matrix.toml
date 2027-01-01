@@ -134,7 +134,7 @@ ships      = false
 #     see the block in rust/clock/Cargo.toml). See src/ota.rs's reset_reason_token().
 checks     = true
 # The xtensa toolchain is a property of the CHIP, declared here so no script hardcodes it. Empty /
-# absent `toolchain` means the default (rust-toolchain.toml's `stable`).
+# absent `toolchain` means the default (the release rust-toolchain.toml pins).
 toolchain  = "esp"
 build_std  = "core,alloc"
 # ⚠️ TOOLCHAIN-BUG WORKAROUND, not a preference — this row REVERTS when upstream fixes it.
