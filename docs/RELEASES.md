@@ -252,9 +252,8 @@ and a `SHA256SUMS`. Everything this section describes — the manifests, `tools/
 the chip-aware stack-floor gate (#413 phase 2A), the publish path that builds any declared chip
 (phase 2B), and the release workflow that runs them (phase 3) — is the mechanism, and the
 mechanism landing is **not** the same event as an artifact appearing. The S3's remaining blocker is
-narrow and named: a stock GitHub runner has no espup `esp` toolchain, which
-`.github/workflows/release-targets.yml`'s `s3-target` job provisions in-job (the xtensa spike that
-first showed it was retired 2026-12-20).
+narrow and named: a stock GitHub runner has no espup `esp` toolchain. (Since 2027-01-01 the nightly is
+built on a host that has it, by `tools/release_host.sh`, and carries the S3 images.)
 
 **Until an artifact is on that page, per-target downloads are a capability, not a published fact.**
 

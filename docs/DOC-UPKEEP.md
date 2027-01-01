@@ -551,9 +551,9 @@ map** — several docs disagree with the firmware's own reject-list, including o
 
 ## 5. The website (`site/`)
 
-`site/` auto-deploys to **GitHub Pages on every push touching `site/**`**
-(`.github/workflows/pages.yml`, publish dir `site/`). **Your edit is the public face — verify
-locally first:**
+`site/` on main goes live on **GitHub Pages within about an hour**: a host timer
+(`tools/host/smol-pages.timer`, hourly at :17) runs `tools/publish_pages.sh --if-changed`, which pushes
+it to the `gh-pages` branch. **Your edit is the public face — verify locally first:**
 
 ```bash
 python3 site/server.py 8099      # then open http://localhost:8099

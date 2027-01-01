@@ -63,7 +63,7 @@ website carry compact views of it.
 | `targets/c6-watch/Cargo.toml`, `src/board/*.rs`, `src/apps/registry.rs`, `src/net/smol_mesh.rs`, `src/net/ota_http.rs`, `src/net/ota_mesh.rs` | the GUI flavor's `board-*` arms, per-board `HAS_*` const contracts, app hardware-gating, its observe-only election, its CFG key coverage, and which of its two OTA paths verifies a signature |
 | `docs/protocol.md` | SMOLv1 frames, the universal/role/feature/chip-conditional split, the CFG key table, ELECT, the leaf mesh-OTA family |
 | `docs/ota.md`, `docs/RELEASES.md`, `docs/home-assistant.md` | the OTA paths, the artifact/credential/reproducibility rules, the HA discovery + Update-entity contract |
-| `.github/workflows/release-targets.yml` | that the Xtensa artifacts are built by an espup-provisioning release job, separate from the `builds` CI arm |
+| `tools/release_host.sh` | that the Xtensa artifacts are built by the host release, which needs the espup `esp` toolchain, separate from the `builds` arm |
 | `gh release view nightly` (live, 2026-08-27) | **which files are actually published** — the one cell class where the artifact list beats the docs |
 
 ---
