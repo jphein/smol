@@ -1,0 +1,10 @@
+# pages.yml ran on each push to main touching site/; hourly at :17 is the host equivalent.
+[Unit]
+Description=smol site check, hourly at :17
+
+[Timer]
+OnCalendar=*-*-* *:17:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

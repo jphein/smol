@@ -1,0 +1,14 @@
+# The site from a lane host (tools/publish_pages.sh --if-changed; Flow 0d3d5064): publishes only when the publish
+# key (site/ and every input of the stamped files) differs from what gh-pages holds. Its own clone, with a committer identity in its git config.
+[Unit]
+Description=smol site to gh-pages from this host (tools/publish_pages.sh)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/srv/wt/smol-pages
+# One lock around fetch, checkout and run, handed down as fd 8 (the script checks it holds it; heavy-run passes
+# every descriptor but 9 to its job). The checkout runs only on a clean clone and never overwrites an ignored
+# file (--no-overwrite-ignore). $$ is systemd's escape for the shell's $.
+ExecStart=/bin/bash -c 'exec 8>>.git/smol-publish.lock && flock -n 8 || exit 75; test -z "$$(git status --porcelain --untracked-files=all)" || { echo "the clone is not clean: no checkout" >&2; exit 1; }; git fetch -q origin refs/heads/main && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD && exec env SMOL_PUBLISH_LOCK_FD=8 /bin/bash tools/publish_pages.sh --if-changed'
+TimeoutStartSec=10min
