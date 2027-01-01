@@ -9,7 +9,10 @@
 # mount someone else has at that path is neither used nor touched.
 #
 # Root is used for the namespace and the bind only (sudo -n; unprivileged namespaces are off on Ubuntu hosts); the
-# command runs as the caller, with the caller's environment. The empty directory CANON_ROOT is created on the host
+# command runs as the caller, with the caller's environment, which needs a sudo that honours -E. sudo-rs (the default
+# on Ubuntu 26.04) ignores -E and runs on, so RELEASE_REMOTE, GH_REPO, ESP_EXPORT and TMPDIR would fall back to their
+# defaults unseen: a marker variable goes along, and without it the command is refused. The dynamic loader's own
+# variables (LD_*) never pass a setuid program. The empty directory CANON_ROOT is created on the host
 # if it is missing, and stays: it is only the mount point.
 #
 # THE LOCK. sudo closes every descriptor above 2, so a publish lock handed down in SMOL_PUBLISH_LOCK_FD travels as
@@ -18,7 +21,8 @@
 #
 # Usage: tools/host/at_canonical.sh CMD [ARG...]      CMD starts in CANON_ROOT
 #   by hand: tools/host/at_canonical.sh bash tools/release_host.sh --stage-only DIR
-# Exit: CMD's own code · 2 refused, CMD not run (usage, CANON_ROOT, lock descriptor, sudo, namespace or bind).
+# Exit: CMD's own code · 2 refused, CMD not run (usage, CANON_ROOT, lock descriptor, sudo, a lost environment,
+#       namespace or bind).
 set -euo pipefail
 unset "${!GIT_@}"
 refuse() { echo "at_canonical: REFUSING: $* (command not run)" >&2; exit 2; }
@@ -35,10 +39,13 @@ else
 fi
 sudo -n true 2>/dev/null || refuse "no passwordless sudo"
 # sudo keeps the environment (-E) but may set its own PATH, HOME, USER and LOGNAME: those go along as arguments.
+export SMOL_CANON_ENV=kept
 exec sudo -n -E unshare --mount --propagation private -- /bin/bash -c '
   set -eu
   no() { echo "at_canonical: REFUSING: $* (command not run)" >&2; exit 2; }
   tree="$1" canon="$2" uid="$3" gid="$4" locked="$5" path="$6" home="$7" user="$8"; shift 8
+  [ "${SMOL_CANON_ENV:-}" = kept ] || no "the environment did not come through sudo (sudo-rs ignores -E; this needs sudo 1.9): the command would run on defaults"
+  unset SMOL_CANON_ENV
   mkdir -p -- "$canon" || no "cannot create $canon"
   mount --bind -- "$tree" "$canon" || no "cannot bind $tree at $canon"
   cd -- "$canon" || no "cannot enter $canon"

@@ -273,6 +273,14 @@ rc=$(ac env SMOL_PUBLISH_LOCK_FD=7 bash tools/host/at_canonical.sh bash -c 'echo
 if [ "$rc" = 2 ] && ! has ran; then ok "a lock descriptor that is not open: rc 2"; else bad "rc $rc"; fi
 rc=$(ac bash tools/host/at_canonical.sh bash -c 'echo "ran fd=${SMOL_PUBLISH_LOCK_FD:-none}" >> "$FAKE_LOG"; exit 7')
 if [ "$rc" = 7 ] && has 'ran fd=none'; then ok "the command's exit code comes through; no lock invented"; else bad "rc $rc"; fi
+# sudo-rs (Ubuntu 26.04's default) ignores -E with a warning and runs on: this sudo does the same, on any host.
+# The command's mark is a literal path, since FAKE_LOG would be lost with the rest of the environment.
+mkdir -p "$W/sudors"; printf '#!/usr/bin/env bash\n[ "$1 $2" = "-n -E" ] && { shift 2; set -- -n "$@"; echo "sudo: -E is ignored" >&2; }\nexec %s "$@"\n' "$(command -v sudo)" > "$W/sudors/sudo"; chmod +x "$W/sudors/sudo"
+rc=$(ac env PATH="$W/sudors:$PATH" bash tools/host/at_canonical.sh bash -c "touch '$W/ran-without-env'")
+if [ "$rc" = 2 ] && [ ! -e "$W/ran-without-env" ] && grep -q "environment did not come through sudo" "$W/out"; then
+  ok "a sudo that drops the caller's environment: rc 2 and why, the command never ran"; else bad "rc $rc"; fi
+rc=$(ac env MARK="a b" bash tools/host/at_canonical.sh bash -c 'echo "ran $MARK ${SMOL_CANON_ENV:-clean}" >> "$FAKE_LOG"')
+if [ "$rc" = 0 ] && has '^ran a b clean$'; then ok "the caller's environment reaches the command, the marker does not"; else bad "rc $rc"; fi
 unset FAKE_ON_S3
 
 echo "15e. the unit's checkout"
