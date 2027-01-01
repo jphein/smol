@@ -54,6 +54,23 @@ printf 'No annotations here.\n' > "$TMP/none.md"
 [ "$rc" -eq 1 ] && [ "$(q "$TMP/none.json" "j['total']==0 and 'NO CHECKS' in j['error']")" = True ] \
   && ok "no checks: exit 1, total 0, error says so" || bad "no checks: rc=$rc json=$(head -c 200 "$TMP/none.json")"
 
+# 4b. branch-absent: "git could not read the remote" is a failed claim that says so, never "absent" (realmwatch#996 review)
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/git" <<'EOF'
+#!/bin/sh
+case "$*" in *ls-remote*) printf "%s" "$STUB_OUT"; exit "$STUB_RC" ;; esac
+exit 99
+EOF
+chmod +x "$TMP/bin/git"
+printf 'Deleted. <!-- check: branch-absent feat/gone -->\n' > "$TMP/branch.md"
+branch() { # STUB_OUT STUB_RC WANT_EXIT PYEXPR NAME
+  STUB_OUT="$1" STUB_RC="$2" PATH="$TMP/bin:$PATH" "$SC" --json --body-file "$TMP/branch.md" > "$TMP/branch.json" 2>/dev/null; rc=$?
+  [ "$rc" -eq "$3" ] && [ "$(q "$TMP/branch.json" "$4")" = True ] && ok "$5" || bad "$5: rc=$rc json=$(head -c 300 "$TMP/branch.json")"
+}
+branch '' 0 0 "j['passed']==1" "branch-absent: no such branch on the remote holds"
+branch 'abc123 refs/heads/feat/gone' 0 1 "'still exists' in j['claims'][0]['reason']" "branch-absent: a branch that is there fails"
+branch '' 128 1 "j['claims'][0]['reason'].startswith('could not check ')" "branch-absent: a remote it cannot read is not 'absent'"
+
 # 5. stdout is ONLY the JSON object (no PASS lines, no colour codes)
 python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$TMP/bad.json" 2>/dev/null \
   && ! grep -q $'\033' "$TMP/bad.json" && ok "stdout parses as one JSON object" || bad "stdout is not pure JSON"
@@ -64,11 +81,11 @@ python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$TMP/bad.json" 2>/de
 
 # 7. the text form is unchanged
 out=$("$SC" --body-file "$TMP/badfile.md" 2>&1); rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q "1/2 claims hold." && printf '%s' "$out" | grep -q "THE DOC IS WRONG" \
+[ "$rc" -eq 1 ] && grep <<<"$out" -q "1/2 claims hold." && grep <<<"$out" -q "THE DOC IS WRONG" \
   && ok "text form: exit 1, '1/2 claims hold.'" || bad "text form changed: rc=$rc"
 
 # 8. --help still reaches the USAGE block (the header grew)
-"$SC" --help 2>&1 | grep -q -- "--json" && ok "--help lists --json" || bad "--help does not list --json"
+grep <<<"$("$SC" --help 2>&1)" -q -- "--json" && ok "--help lists --json" || bad "--help does not list --json"
 
 printf '%d ok, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

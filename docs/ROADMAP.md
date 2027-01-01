@@ -490,7 +490,8 @@ a Bard-inclusive `stack-paint` peak.
 firmware TTL/attention/priority residual. The persistent-screen herald shipped.
 
 #### smol-227
-**Weather on glass.** Implemented in PR #250, which is held for a hardware train.
+**Weather on glass.** Parked: PR #250 was closed unmerged on 2026-12-27.
+The code is on branch `feat/227-weather` and needs a rebase and a new gate.
 
 #### smol-152
 **Web emulator** running smol's real game code in the browser (WASM + canvas OLED). Stage 1 of 3.
@@ -520,8 +521,9 @@ screens, IO registry); the dollhouse integration layer does not.
 **Embassy re-platform.** STEP T is merged (b5971f4); the remaining phases are ported one by one.
 
 #### smol-513
-**Retire `tx_announce_bounded`'s `block_on`** once the Timer can live under a real executor waker.
-The brick-class panic is already fixed on main by the deadline poll loop.
+**Retire `tx_announce_bounded`'s `block_on`**: the code landed in #586 (3b1a1983), which awaits the
+Timer under the executor's own waker. Still owed, and it needs a board: a crown completes a relay
+fetch and survives the announce that follows.
 
 ### 6.11 Tooling, rig and release
 
@@ -535,7 +537,8 @@ on a build host. Until then the release runbook (116af96) is the manual path.
 (#207, deferred for it); the promiscuous-mode gap is covered by an ESP-IDF sniffer PoC.
 
 #### smol-199
-**NuttX POSIX playground on a bench C3 supermini.** Build-verified, flash-unverified; draft PR #209.
+**NuttX POSIX playground on a bench C3 supermini.** Build-verified, flash-unverified.
+Parked: PR #209 was closed unmerged on 2026-12-27; the notes are on branch `docs/199-nuttx-prep`.
 **(blocked on hardware: a spare bench C3)**
 
 ---

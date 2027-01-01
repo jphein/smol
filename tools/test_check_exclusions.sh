@@ -97,7 +97,7 @@ arm() {
   out="$("$CE" "$@" 2>&1)"; rc=$?
   if [ "$rc" != "$want_rc" ]; then
     oops "$name: expected exit $want_rc, got $rc — $(printf '%s' "$out" | tail -2 | head -1)"
-  elif [ -n "$want" ] && ! printf '%s' "$out" | grep -qF -- "$want"; then
+  elif [ -n "$want" ] && ! grep <<<"$out" -qF -- "$want"; then
     oops "$name: exit $rc but not for '$want' — $(printf '%s' "$out" | tail -2 | head -1)"
   else
     note "$name"

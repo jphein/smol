@@ -530,8 +530,9 @@ mqtt:
       state_topic: "smol/8/config/led"
       icon: "mdi:led-on"
     # --- MESH TOPOLOGY (issue #27) — HELD; needs the firmware peers/channel publish ---
-    # NOT YET PUBLISHED BY FIRMWARE. These + the template block below back the topology
-    # card (ha/dashboard/smol_topology_card.yaml). Contract (#27, fw morpheus-fw Task 3):
+    # NOT YET PUBLISHED BY FIRMWARE. These + the template block below backed a
+    # fixed 3-board topology card, removed because two of its three boards are retired.
+    # Contract (#27, fw morpheus-fw Task 3):
     #   smol/mesh/channel = MC|owner|channel|seq         (the elected gateway + mesh ch)
     #   smol/<id>/peers   = PEERS|role|ch|<peer>;<peer>;…   (peers ';'-separated; each = id,rssi,age,ch,flags)
     # Parsing mirrors the batt/grid/config discipline (guarded split, panic-free). Until

@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # smol OTA-roll verify harness — PASS / FAIL for one board's OTA install.
 #
-#   Usage:  ota_verify.sh <board_id> <target_build> [window_s]
+#   Usage:  ota_verify.sh <board_id> <target_build> [window_s] [--json]
+#   --json  (#581) for a machine caller (the plan): the human report moves to STDERR and STDOUT carries
+#           ONE JSON object: {tool, board_id, target_build, window_s, verdict, exit, headline,
+#           findings: [{severity, code, text}], proof: {A..F: bool}, operands: {...}, capture}.
+#           Same exit codes as the text form. A setup/invocation error (3, 4) prints no JSON: no
+#           verdict was reached, so there is none to encode. `--json` may sit anywhere in the args.
 #   e.g.    ota_verify.sh 8 907 360
 #   Exit:   0 = PASS · 1 = FAIL / UNPROVEN / CONFLICT · 3 = setup error (no creds) · 4 = bad invocation
 #           All three failure codes are DISTINCT deliberately, and the history is instructive:
@@ -152,7 +157,14 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export TMPDIR="${TMPDIR:-$REPO/tmp}"
 mkdir -p "$TMPDIR" || { echo "ota_verify: cannot create $TMPDIR" >&2; exit 3; }
 
-ID="${1:?usage: ota_verify.sh <board_id> <target_build> [window_s]}"
+# #581: --json is stripped wherever it sits; the human report then goes to stderr (fd 1 -> 2) and the
+# verdict object is written to the saved stdout (fd 3) at the very end.
+JSON=0; _args=()
+for _a in "$@"; do if [ "$_a" = "--json" ]; then JSON=1; else _args+=("$_a"); fi; done
+set -- "${_args[@]+"${_args[@]}"}"
+[ "$JSON" = 1 ] && exec 3>&1 1>&2
+
+ID="${1:?usage: ota_verify.sh <board_id> <target_build> [window_s] [--json]}"
 TARGET="${2:?target build number, e.g. 907}"
 # 600 s default, not 360: a real leaf OTA RETRIES. The measured 907→id8 run stalled, logged
 # `relay-failed retry=1` / `leaf-timeout retry=2` / `relay-failed retry=3`, RESTARTED FROM OFFSET 0
@@ -839,4 +851,31 @@ printf '    last ota/diag (LIVE):     %s\n' "${dg_live:-none}"
 printf '    last ota/diag (any, may be retained): %s\n' "${dg_any:-none}"
 [ "$verdict" = PASS ] || printf '    raw capture KEPT for audit: %s\n' "$LOG"
 printf '════════════════════════════════════════════════════════════════════════\n'
+# #581: the machine-readable verdict. Built from the SAME variables the report above printed, so the
+# two cannot disagree; stdout (fd 3) carries only this object.
+if [ "$JSON" = 1 ]; then
+  _fx=""; for x in "${findings[@]}"; do _fx+="$x"$'\x1e'; done
+  J_FINDINGS="$_fx" J_TOOL=ota_verify J_ID="$ID" J_TARGET="$TARGET" J_WINDOW="$WINDOW" J_VERDICT="$verdict" \
+  J_HEADLINE="$headline" J_PROOF="A=$A B=$B C=$C D=$D E=$E F=$F" J_CAPTURE="$([ "$verdict" = PASS ] || echo "$LOG")" \
+  J_OPS="st_first=${st_first:-}|st_live=${st_live:-}|slot_first=${slot_first:-}|slot_live=${slot_live:-}|boot_first=${boot_first:-}|boot_live=${boot_live:-}|boot_delta=${boot_delta:-}|boot_want=${boot_want:-}|rollbacks=${rollbacks:-}|ota_first=${ota_first:-}|ota_live=${ota_live:-}|rst_live=${rst_live:-}|up_live=${up_live:-}|producer=${producer:-}|source=${src:-}|hwm=${hwm:-}|total=${total:-}|monotonic=$([ "${monotonic:-1}" = 1 ] && echo yes || echo no)|restarts=${restarts:-}|retry_signals=${retry_n:-}|stall_episodes=${stalls:-}" \
+  python3 -I -c '
+import json, os
+e = os.environ
+findings = []
+for r in e["J_FINDINGS"].split("\x1e"):
+    if r:
+        sev, rank, code, text = r.split("\t", 3)
+        findings.append({"severity": sev, "code": code, "text": text})
+proof = {k: v == "1" for k, v in (p.split("=") for p in e["J_PROOF"].split())}
+ops = {}
+for kv in e["J_OPS"].split("|"):
+    k, _, v = kv.partition("=")
+    ops[k] = v if v != "" else None
+print(json.dumps({"tool": e["J_TOOL"], "board_id": e["J_ID"], "target_build": e["J_TARGET"],
+                  "window_s": int(e["J_WINDOW"]), "verdict": e["J_VERDICT"],
+                  "exit": 0 if e["J_VERDICT"] == "PASS" else 1, "headline": e["J_HEADLINE"],
+                  "findings": findings, "proof": proof, "operands": ops,
+                  "capture": e["J_CAPTURE"] or None}, ensure_ascii=False))
+' >&3
+fi
 [ "$verdict" = "PASS" ] && exit 0 || exit 1

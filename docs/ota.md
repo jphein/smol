@@ -152,6 +152,17 @@ tools/ghost_reconcile.sh [--window N] [--clear] [--json] [--root R] [--strict]
 exit 0 = clean · 1 = ACTION NEEDED (stale and/or malformed) · 2 = COULD NOT CHECK
 ```
 
+**`--json` on the other OTA tools (#581, for the plan's machine callers).** One object on stdout, the same
+exit codes as the text form; setup errors print no JSON (no verdict was reached):
+
+```
+tools/ota_verify.sh <board_id> <target_build> [window_s] [--json]   # human report -> stderr; {verdict, findings[], proof{A..F}, operands{}}
+tools/release_targets.sh --expected --json                          # {expected[], count}; --json on a build run is refused (exit 2)
+tools/ota_publish.sh legacy-line <chip> --json                      # {chip, canonical_chip, legacy_line, exit}; stage/install REFUSE --json (exit 22)
+```
+
+`tools/gate.sh` has no `--json` on purpose: it is the merge gate, its evidence is the human-read log and head sha.
+
 Four things about it are worth an operator's attention, because each is a way the obvious version of
 this tool would have been wrong:
 

@@ -54,7 +54,7 @@ case_grep() { # <name> <want-exit> <pattern> <mutator-fn>
   "$fn" "$d"
   out="$(python3 "$d/tools/check_verifier_wiring.py" "$d" 2>&1)"; rc=$?
   rm -rf "$d"
-  if [ "$rc" -eq "$want" ] && printf '%s' "$out" | grep -q "$pat"; then
+  if [ "$rc" -eq "$want" ] && grep <<<"$out" -q "$pat"; then
     printf '  \033[32mPASS\033[0m %s (exit %d, matched %s)\n' "$name" "$rc" "$pat"; PASS=$((PASS+1))
   else
     printf '  \033[31mFAIL\033[0m %s — wanted exit %d + /%s/, got exit %d\n' "$name" "$want" "$pat" "$rc"

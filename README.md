@@ -61,7 +61,7 @@ that cannot. Every 🔶 and 🛠 below carries its issue; **the cell is that iss
 | Mesh-OTA receive | ✅ | ✅ | 🔶 the 345→1405 roll was a **WiFi self-fetch**, not a mesh receive (#518) | 🔶 compiled #495 | 🔶 unproven on the C6 #495 | 🔶 #495 |
 | Mesh-OTA relay / serve | ✅ | ✅ | 🔶 client only | 🔶 #495 | 🔶 #495 | 🔶 #495 |
 | HTTP / push OTA | ✅ | ✅ | ✅ | ✅ | ✅ zero-touch | 🔶 #488 |
-| Ed25519 signed-image verify | ✅ both paths | ✅ | ✅ | 🔶 mesh yes, HTTP no #489 | 🛠 build-monotonicity only #489 | 🛠 #489 |
+| Ed25519 signed-image verify | ✅ both paths | ✅ | ✅ | 🔶 both paths in source, no board proof #610 | 🔶 HTTP verifies the signed manifest (host-tested), no board proof #610 | 🔶 #610 |
 | Display | ❌ no panel fitted | ✅ SSD1306 72×40 | ✅ ILI9341V, 4× scaled | ✅ ILI9341V | ✅ CO5300 AMOLED | ✅ ST7789 |
 | Touch | ❌ none fitted | ❌ | 🛠 no fleet driver *(GUI ⊇ fleet, not the reverse)* | ✅ FT6336U | ✅ FT3168 | 🔶 XPT2046, poll-only |
 | Status LED | ✅ | ✅ | ✅ WS2812/RMT | 🛠 pin only #491 | ❌ none fitted | 🛠 pin only #491 |

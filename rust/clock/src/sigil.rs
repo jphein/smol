@@ -52,7 +52,7 @@ impl Plugin for SigilState {
 
     fn update(&mut self, ctx: &mut Ctx) {
         // Static content: repaint only on the first entry or a forced redraw (menu switch).
-        if !(ctx.redraw || !self.drawn) {
+        if !ctx.redraw && self.drawn {
             return;
         }
         self.drawn = true;

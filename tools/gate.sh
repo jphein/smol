@@ -39,9 +39,13 @@
 #   8. tools/test_check_exclusions.sh — proof that (7)'s arms can actually fail, including the
 #      vacuous-green one (an ELF with no DWARF has an empty file set and every absence "holds")
 #   9. `tools/gate.sh hand` ONLY (not `all`): smol#548, every [hand_build] row compiled by
-#      tools/build_hand.sh from the manifest's recipe. Needs espup + `. ~/export-esp.sh`; CI's
-#      `hand builds` job supplies both. `all` prints a SKIP line for it. The host arm runs
+#      tools/build_hand.sh from the manifest's recipe. Needs espup + `. ~/export-esp.sh`; the
+#      serialhub merge gate has both. `all` prints a SKIP line for it. The host arm runs
 #      tools/test_build_hand.sh, which proves the builder can fail without a toolchain.
+#      Also in `hand`: #544, `clippy -D warnings` on every non-canonical `checks = true` chip
+#      (tools/lint_chips.sh) — (2) lints only the canonical chip, so S3-only code was linted by
+#      nothing — plus tools/test_lint_chips.sh's planted S3-only warning. Its no-toolchain half
+#      (absent `+esp` = SKIP, never pass) runs in the host arm.
 #
 # WHAT IT DOES NOT COVER — read this before trusting a green run:
 #   * `mesh-test`: cannot RUN — it needs a per-board `DEAF_MACS` that only a real board.rs has.
@@ -81,7 +85,17 @@
 #         tools/gate.sh host         # host suites only (no riscv toolchain needed)
 #         tools/gate.sh fw           # tiers + clippy + stack only
 #         tools/gate.sh excl         # #351 tier exclusions only
+#         tools/gate.sh hand         # [hand_build] rows (needs the espup toolchain)
+#         tools/gate.sh --help       # this header; there is intentionally NO --json (see below)
 # Env:    CARGO_TARGET_DIR honoured; SMOL_GATE_JOBS caps cargo parallelism.
+#
+# NO --json, ON PURPOSE (#581, `smol tools` interfaces row). gate.sh is a MERGE GATE, not a query: it
+# runs for minutes on serialhub through the heavy-job queue, its product is the human-read log
+# (`gate rc=0 at <time> head <sha>`) that goes on the PR as evidence, and no plan card calls it.
+# A `--json` form would invite a machine caller to treat a green object as the gate having run at the
+# head that merges, which is a claim only the full log and its head sha can make. So the interface
+# registry should list it as a human-run gate (no `json:`), not as a verb with a missing flag.
+# `gate.sh --json` exits 2 and says so; `gate.sh --help` prints this header.
 #
 # `excl` is its own mode because it is the only arm that LINKS every tier, and because it builds
 # with a different cargo PROFILE (`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`) in a different
@@ -94,6 +108,12 @@
 # from a local experiment giving each tier its OWN target dir, so it paid for ten cold DEPENDENCY
 # builds. The shipped path shares one dir and pays only the crate plus the LTO link per tier.
 set -uo pipefail
+
+# #581: --help prints the header (before any work); --json is refused on purpose, see the header.
+case "${1:-}" in
+  -h|--help) sed -n '2,/^set -uo pipefail/p' "$0" | sed '$d'; exit 0 ;;
+  --json)    echo "gate: --json is intentionally not supported: this is a merge gate whose evidence is the human-read log and head sha, with no machine caller (see 'NO --json, ON PURPOSE' in --help)." >&2; exit 2 ;;
+esac
 
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -137,7 +157,7 @@ case "$WHAT" in
   excl) run_host=0; run_fw=0 ;;
   hand) run_host=0; run_fw=0; run_excl=0; run_hand=1 ;;
   all)  ;;
-  *) echo "usage: tools/gate.sh [all|host|fw|excl|hand]" >&2; exit 2 ;;
+  *) echo "usage: tools/gate.sh [all|host|fw|excl|hand|--help]   (no --json: intentional)" >&2; exit 2 ;;
 esac
 
 # shellcheck source=/dev/null
@@ -423,8 +443,8 @@ if [ "$run_fw" = 1 ]; then
   # #382: and now the sabotage harness actually RUNS. It has existed since #306 and this gate
   # only ever MENTIONED it — the comment above said "proves each arm can fail" while nothing
   # executed it, which is the precise distinction the merge-guard step below calls "the difference
-  # between 'the guard HAS a self-test' and 'the self-test RUNS'". 18 arms, mktemp copies only,
-  # no network, ~2 s.
+  # between 'the guard HAS a self-test' and 'the self-test RUNS'". 21 arms, mktemp copies only (the #531
+  # trend arms use a throwaway repo there), no network, ~2 s.
   #
   # It is wired here rather than in a sweep because this gate's own DIAG check was just extended
   # (the DERIVED read-out), and an unrun harness would have made those new arms decorative — a
@@ -482,6 +502,17 @@ if [ "$run_fw" = 1 ]; then
     printf '%s\n' "$out"; ok "elect send path"
   else
     printf '%s\n' "$out"; bad "elect send path"
+  fi
+
+  # #322: `object_id` never pinned an MQTT-discovered entity's id (measured on HA 2026.12.3), so every
+  # discovery config that carries a device block pins with `default_entity_id` instead. The JSON is
+  # built inline in async fns, so this reads the comment-stripped source; the test below proves each
+  # arm can fail.
+  step "discovery configs pin their entity_id with default_entity_id (#322)"
+  if out=$("$ROOT/tools/check_discovery_entity_id.py" "$ROOT" 2>&1); then
+    printf '%s\n' "$out"; ok "discovery entity ids"
+  else
+    printf '%s\n' "$out"; bad "discovery entity ids"
   fi
 
   # #350: cheap and before any compile, because everything below DERIVES from this manifest —
@@ -955,6 +986,30 @@ if [ "$run_host" = 1 ]; then
     bad "test sdprov-proto"; tail -15 "$log" | sed 's/^/        /'
   fi
 
+  # targets/c6-watch/crates/ota-proto: the pure OTA protocol core the watch GUI flavors (c6, and the
+  # s3/c5 arms of the same workspace) verify updates with. #489 moved the HTTP/push `.manifest`
+  # verdict (signature BEFORE any field, fail-closed shape, newer-than-running, size vs slot, digest)
+  # out of the firmware crate, which this gate never builds, into this crate, so a regression in
+  # the signature check is a red HERE and not a note in a log on a board. Locked: the crate is a
+  # member of the c6-watch workspace and reads its Cargo.lock.
+  step "ota-proto host suite (cargo test, #489 manifest verdict)"
+  log="$GATE_TMP/gate-test-ota-proto.log"
+  if (cd "$ROOT/targets/c6-watch/crates/ota-proto" && cargo test --no-fail-fast "${JOBS[@]}" "${LOCKED[@]}") >"$log" 2>&1; then
+    passed=$(grep -Eo '[0-9]+ passed' "$log" | awk '{n+=$1} END {print n+0}')
+    if [ "$passed" -gt 0 ]; then ok "test ota-proto — $passed passed"; else bad "test ota-proto — exited 0 but ran NO tests"; fi
+  else
+    bad "test ota-proto"; tail -15 "$log" | sed 's/^/        /'
+  fi
+
+  # targets/c6-watch/tools/ota_push.sh: the watch's signed-update publisher. Nothing ran it, and a plain
+  # push had been dying on an unset FEATURES. Hermetic: every outside command is a stub, the key is a throwaway.
+  step "c6-watch ota_push.sh, end to end against stubs"
+  if out=$("$ROOT/tools/test_ota_push.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -2; ok "test_ota_push"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_ota_push"
+  fi
+
   # #350: prove the matrix checker's arms can fail. Pure text, no cargo — see the file header
   # for why a green-only demonstration is not evidence.
   # #351: prove the byte-free source arm can fail. Pure text, no cargo.
@@ -1023,6 +1078,14 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | tail -1; ok "test_ha_pkg_drift"
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_ha_pkg_drift"
+  fi
+  # #606: the telemetry package's per-node sensors are generated from ha/telemetry/ (nodes.txt names the live
+  # fleet); this fails on package drift and on a fleet member with no sensor, and observes both red. Pure text.
+  step "HA telemetry package generated + covers the fleet (#606)"
+  if out=$("$ROOT/tools/test_telemetry_package.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_telemetry_package"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_telemetry_package"
   fi
   # Flow 903f9cf9: the relay collector had no gate at all. Its unit tests (the deploy-stamped /api/version hash
   # among them) and deploy.sh's every exit against a fake host (stub ssh/systemctl/curl; no network). ~3 s.
@@ -1135,6 +1198,14 @@ if [ "$run_host" = 1 ]; then
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_status_check"
   fi
+  # #581: --json on ota_verify / release_targets --expected / ota_publish legacy-line, and gate.sh's
+  # declared exclusion. Offline: fixture replay, manifests only, credentials PATH-stubbed.
+  step "tools --json regression suite (#581)"
+  if out=$("$ROOT/tools/test_tools_json.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_tools_json"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_tools_json"
+  fi
   # tapstone#132: the S3 station's stack-headroom checker can read both Xtensa prologue forms (its
   # ELF arm runs in `hand`, which has the toolchain). Text only.
   step "station stack-headroom checker self-test (tapstone#132)"
@@ -1183,6 +1254,13 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | tail -2; ok "test_check_elect_send_path"
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_elect_send_path"
+  fi
+
+  step "discovery entity-id checker regression suite (#322)"
+  if out=$("$ROOT/tools/test_check_discovery_entity_id.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -2; ok "test_check_discovery_entity_id"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_check_discovery_entity_id"
   fi
 
   # #438/#335: the paint-warrant arm guards an INSTRUMENT rather than the firmware, which makes its
@@ -1345,6 +1423,20 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_board_consts"
   fi
 
+  # #610: a watch refuses a signed manifest that names another board, so its own id and the one in
+  # targets/*/target.toml (the publisher's side) must be the same string. Text only.
+  step "OTA target ids: firmware and target.toml agree (#610)"
+  if out=$("$ROOT/tools/check_ota_targets.py" "$ROOT" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "ota targets"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "ota targets"
+  fi
+  if out=$("$ROOT/tools/test_ota_targets.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_ota_targets"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_ota_targets"
+  fi
+
   # The tag diff's three outcomes (match / DRIFT / UNREAD) stay apart, and a real drift does not
   # end the run early (fw gate 2026-12-19: a failed blob fetch printed as DRIFT in three jobs).
   # Host arm only: it clones the public upstream once, and the live check above runs in every arm.
@@ -1353,6 +1445,15 @@ if [ "$run_host" = 1 ]; then
     printf '%s\n' "$out" | tail -1; ok "test_tapstone_vendor"
   else
     printf '%s\n' "$out" | sed 's/^/        /'; bad "test_tapstone_vendor"
+  fi
+
+  # #544: the no-toolchain half of the chip-lint proof — an absent `+esp` is a SKIP (exit 3), never
+  # a pass, and cargo is never invoked. The hand arm runs the planted-warning half, which needs espup.
+  step "chip-lint arm: an absent toolchain skips, never passes (#544)"
+  if out=$("$ROOT/tools/test_lint_chips.sh" --offline 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_lint_chips (offline)"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_lint_chips (offline)"
   fi
 fi
 
@@ -1406,9 +1507,26 @@ if [ "$run_hand" = 1 ]; then
     printf '%s\n' "$out"; tail -15 "$GATE_TMP/gate-tsflash-s3.log" | sed 's/^/        /'
     bad "tapstone flash (esp32s3)"
   fi
+
+  # #544: clippy -D warnings on every NON-canonical `checks = true` chip. The fw arm lints only the
+  # canonical chip and check_chips.sh compiles the others without -D warnings, so code only the S3
+  # compiles was linted by nothing (it carried `unused import: time::Rate` unnoticed). This job has
+  # the toolchain, so an absent one is a FAIL here (--require-toolchains), not a skip. Then the
+  # proof the arm can see: a warning planted in S3-only code, on a mirror, must turn it red.
+  step "clippy -D warnings on the non-canonical chips (#544)"
+  if out=$("$ROOT/tools/lint_chips.sh" --require-toolchains 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "chip lint"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "chip lint"
+  fi
+  if out=$("$ROOT/tools/test_lint_chips.sh" 2>&1); then
+    printf '%s\n' "$out" | tail -1; ok "test_lint_chips (planted S3 warning)"
+  else
+    printf '%s\n' "$out" | sed 's/^/        /'; bad "test_lint_chips (planted S3 warning)"
+  fi
 elif [ "$WHAT" = all ]; then
   step "hand builds"
-  printf '   \033[33mSKIP\033[0m hand builds need espup: run tools/gate.sh hand (the merge gate runs it on serialhub)\n'
+  printf '   \033[33mSKIP\033[0m hand builds + non-canonical chip lint (#544) need espup: run tools/gate.sh hand (the merge gate runs it on serialhub)\n'
 fi
 
 step "summary"

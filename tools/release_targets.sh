@@ -22,7 +22,13 @@
 # reader with no repo context can act on, plus the (chip, profile) sha-lineage rule.
 #
 # Usage: tools/release_targets.sh <output-dir> [target-name ...]
+#        tools/release_targets.sh --expected [--json]
 #   With no names: every manifest with artifact = true (aliases resolved, built once).
+#   --expected: read-only; prints the image base names a complete run produces, one per line.
+#   --expected --json (#581): the same list for a machine caller (the plan), ONE object on stdout:
+#     {tool, mode: "expected", count, expected: [name, ...]}. `--json` is accepted ONLY with
+#     --expected: a build run does not emit JSON (it builds, and its progress is for a human), so
+#     `--json` there is refused with exit 2 before anything is built.
 #   Exit: 0 all built · 1 a build/gate failed · 2 manifest/environment problem.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -38,7 +44,16 @@ tget() { sed -n "s/^${2} *= *\"\?\([^\"#]*\)\"\?.*/\1/p" "$1" | head -1 | sed 's
 # tools/publish_nightly.sh refuses a staged set that is not exactly this, so a build that silently
 # skipped a target cannot publish a short set. Keep it in step with the loops (the publisher's test
 # runs it against the real manifests).
-if [ "${1:-}" = "--expected" ]; then
+# #581: --json is only meaningful with --expected; refuse it anywhere else BEFORE any build work.
+_json=0; _rest=()
+for _a in "$@"; do if [ "$_a" = "--json" ]; then _json=1; else _rest+=("$_a"); fi; done
+if [ "$_json" = 1 ]; then
+  if [ "${_rest[*]:-}" != "--expected" ]; then
+    echo "release_targets: --json is only supported as: --expected --json (a build run emits no JSON)" >&2
+    exit 2
+  fi
+fi
+if [ "${1:-}" = "--expected" ] && [ "$_json" = 0 ]; then
   declare -A seen=()
   for m in "$ROOT"/targets/*/target.toml; do
     n="$(tget "$m" name)"; c="$(tget "$m" chip)"; f="$(tget "$m" flavor)"
@@ -49,6 +64,15 @@ if [ "${1:-}" = "--expected" ]; then
     fi
   done | sort
   exit 0
+fi
+if [ "$_json" = 1 ]; then
+  # Re-enter ourselves in text mode so the JSON can never drift from the list the publisher checks.
+  bash "${BASH_SOURCE[0]}" --expected | python3 -I -c '
+import json, sys
+names = sys.stdin.read().split()
+print(json.dumps({"tool": "release_targets", "mode": "expected", "count": len(names), "expected": names}))
+'
+  exit "${PIPESTATUS[0]}"
 fi
 
 OUT="${1:?usage: release_targets.sh <output-dir> [target ...] | --expected}"; shift || true

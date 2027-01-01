@@ -13,7 +13,8 @@
 # MODES (Model-A #33: stage arms every board's native Update entity; Install is per-device)
 #   ota_publish.sh stage      [<commit>] [--bin <file>] [--build N]  # build+host+publish smol/ota/staged (arms all boards; NO board fetches)
 #   ota_publish.sh install <id>                                      # publish INSTALL → smol/<id>/ota/install (headless per-node canary; the HA Update button is the GUI path). id42 is REFUSED (#314: C6 watch unset-config sentinel, not a node).
-#   ota_publish.sh legacy-line <chip>                              # PREFLIGHT (#464): will an image for <chip> be published on the fleet-wide smol/ota/staged line? exit 0 = yes, 1 = skipped (non-canonical chip)
+#   ota_publish.sh legacy-line <chip> [--json]                     # PREFLIGHT (#464): will an image for <chip> be published on the fleet-wide smol/ota/staged line? exit 0 = yes, 1 = skipped (non-canonical chip)
+#     --json (#581): ONE object on stdout {tool, mode, chip, canonical_chip, legacy_line, exit}, same exit codes. It exists ONLY on this read-only preflight: stage and install have no preview, so `--json` there is REFUSED (exit 22) before any credential, build or publish.
 # <commit> defaults to HEAD. --bin <file> skips the cargo build and hosts an existing .bin.
 # IDENTITY (#400): stage BUILDS THE WORKING TREE — it cannot build a commit's source. So a
 #   <commit> that is not HEAD is REFUSED (it would stamp that commit's identity onto these bytes),
@@ -89,9 +90,24 @@ die(){ echo "ERROR: $*" >&2; exit 1; }
 # ⚠️ The line range is a DUPLICATED FACT about the header block's extent — edit the header and it
 # rots silently (help output truncates mid-sentence, and nobody reads help on the happy path).
 # test_ota_publish_guards.sh pins both ends so an edit that forgets this fails instead.
-usage(){ sed -n '2,28p' "${BASH_SOURCE[0]}"; exit "${1:-1}"; }   # 27→28: #464 added a MODES line
+usage(){ sed -n '2,29p' "${BASH_SOURCE[0]}"; exit "${1:-1}"; }   # 27→28: #464 added a MODES line; 28→29: #581 the --json note
 
 MODE="${1:-}"; [ -n "$MODE" ] || usage 1
+
+# #581: --json exists only on the read-only `legacy-line` preflight. Anywhere else it would mean
+# "publish and report", and stage/install have no preview to report instead, so refuse it HERE,
+# before the credential, git, build and broker work below. It is stripped from the args only for
+# legacy-line; for every other mode the refusal fires.
+JSON=0; _args=()
+for _a in "$@"; do if [ "$_a" = "--json" ]; then JSON=1; else _args+=("$_a"); fi; done
+if [ "$JSON" = 1 ]; then
+  if [ "$MODE" = "legacy-line" ]; then
+    set -- "${_args[@]}"
+  else
+    echo "REFUSED: --json is only supported on 'legacy-line <chip> --json' (the read-only preflight). '$MODE' has no preview, so --json would mean a real publish. NOTHING WAS PUBLISHED." >&2
+    exit 22
+  fi
+fi
 
 # ---- source the broker password (NEVER printed) -----------------------------
 # #128: memoize — the ratchet's retained-read AND the publish both need the pw; without this
@@ -379,6 +395,16 @@ if [ "$MODE" = "legacy-line" ]; then
   _chip="${2-}"
   _canon="$("$REPO/tools/build_matrix.py" canonical-chip 2>/dev/null || true)"
   [ -n "$_canon" ] || die "legacy-line: could not resolve meta.canonical_chip from tools/build-matrix.toml"
+  if [ "$JSON" = 1 ]; then
+    if legacy_line_wanted "$_chip" "$_canon"; then _rc=0; else _rc=1; fi
+    python3 -I -c '
+import json, sys
+chip, canon, rc = sys.argv[1], sys.argv[2], int(sys.argv[3])
+print(json.dumps({"tool": "ota_publish", "mode": "legacy-line", "chip": chip, "canonical_chip": canon,
+                  "legacy_line": rc == 0, "exit": rc}))
+' "$_chip" "$_canon" "$_rc"
+    exit "$_rc"
+  fi
   if legacy_line_wanted "$_chip" "$_canon"; then
     echo "legacy-line: YES — ${_chip:-<no descriptor / pre-#349>} is served by smol/ota/staged (canonical=$_canon)"
     exit 0

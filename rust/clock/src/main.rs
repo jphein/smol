@@ -83,11 +83,16 @@ extern "Rust" fn custom_halt() -> ! {
     esp_hal::system::software_reset()
 }
 
-use esp_hal::{clock::CpuClock, delay::Delay, time::Instant, time::Rate};
+use esp_hal::{clock::CpuClock, delay::Delay, time::Instant};
 // The OLED I2C stack is the C3-family panel path; the S3 (#398) drives an SPI ILI9341V
-// through `s3_oled` instead, so these imports are chip-cfg'd with their consumer.
+// through `s3_oled` instead, so these imports are chip-cfg'd with their consumer. `Rate` is the
+// I2C bus frequency's (#544: on the S3 it was an unused import no arm linted until
+// tools/lint_chips.sh).
 #[cfg(not(feature = "esp32s3"))]
-use esp_hal::i2c::master::{BusTimeout, Config as I2cConfig, I2c, SoftwareTimeout};
+use esp_hal::{
+    i2c::master::{BusTimeout, Config as I2cConfig, I2c, SoftwareTimeout},
+    time::Rate,
+};
 // #335 P1.2: the bare-metal `#[main]` entry survives ONLY on the no-radio tier. Under `wifi` the
 // entry is `#[esp_rtos::main]`, which emits its own `#[esp_hal::main] fn main()` wrapper — naming
 // `main` here as well would be an unused import there.

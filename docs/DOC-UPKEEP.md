@@ -729,8 +729,9 @@ stale fact**. Both are §2's family, inside a tool rather than a document. Nobod
    any edit to #148** (it needs `gh` and the network; exit 1 names each claim that no longer holds).
    The weekly GitHub Actions run of it (`status-check.yml`) was retired on 2026-12-20: Actions are
    off on jphein repos (JP 12-15), and its last runs were scheduled reds nobody acted on. The
-   scheduled re-check on our own hosts: none yet (2026-12-20; candidate: a weekly realmwatch CHECK
-   that runs `tools/status_check.sh --json`, the machine form from #581).
+   scheduled re-check on our own hosts is realmwatch's CHECK `smol-status-148` (live since
+   2026-12-31): every Wednesday it clones main and runs `tools/status_check.sh --json`, the machine
+   form from #581. It names each false claim, and reports one it could not read as not measured.
 4. **Decision docket (§5).** Tick what resolved and record **how** — including decisions that
    went *differently* than recommended. Two had (D3 landed the stronger option; D5's physical
    long-press was never built — the accept gate is HA's Install command). A quietly-reversed

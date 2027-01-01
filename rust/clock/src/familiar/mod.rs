@@ -560,13 +560,13 @@ impl FamState {
         }
 
         match f.kind {
-            FAM_CALL => {
-                // "Come here!" addressed to us as holder → bias next wander to the
-                // caller, and expedite it so the pet actually walks over soon.
-                if self.is_holder && f.holder == self.node_id {
-                    self.bias_to = Some(f.target);
-                    self.next_wander_ms = self.next_wander_ms.min(now_ms + GREET_BIAS_MS);
-                }
+            // "Come here!" addressed to us as holder → bias next wander to the caller, and
+            // expedite it so the pet actually walks over soon. Any other FAM_CALL falls through
+            // to `_ => {}`. A guard rather than a nested `if`: the S3's pinned clippy flags the
+            // nested form as `collapsible_match` (#544, tools/lint_chips.sh).
+            FAM_CALL if self.is_holder && f.holder == self.node_id => {
+                self.bias_to = Some(f.target);
+                self.next_wander_ms = self.next_wander_ms.min(now_ms + GREET_BIAS_MS);
             }
             FAM_HEARTBEAT | FAM_HANDOFF => {
                 if f.seed == 0 {

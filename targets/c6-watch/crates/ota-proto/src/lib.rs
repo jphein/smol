@@ -231,7 +231,8 @@ impl Announce {
     pub fn sig(&self) -> &[u8; 64] {
         &self.sig
     }
-    /// The exact signed manifest bytes M = `"build|size|sha256hex"` (verify sig over THIS).
+    /// The exact signed manifest bytes M = `"build|size|sha256hex"`, plus `"|target"` when an HTTP
+    /// manifest carried one (#610). Verify the sig over THIS.
     pub fn signed_msg(&self) -> &[u8] {
         &self.signed_msg[..self.signed_len]
     }
@@ -244,8 +245,18 @@ impl Announce {
         if m.is_empty() || m.len() > SIGNED_MSG_MAX {
             return None;
         }
-        let s = core::str::from_utf8(m).ok()?;
-        let mut it = s.splitn(3, '|');
+        Self::from_fields(core::str::from_utf8(m).ok()?, m, sig)
+    }
+
+    /// `fields` is `build|size|sha256hex`; `m` is the whole signed message it came from, kept for
+    /// re-verification. They differ only when M carries a target id (#610).
+    fn from_fields(fields: &str, m: &[u8], sig: &[u8; 64]) -> Option<Announce> {
+        // The HTTP path's ONLY length cap on M (`from_signed` has its own): without it a correctly
+        // signed over-cap M panics in the copy below.
+        if m.len() > SIGNED_MSG_MAX {
+            return None;
+        }
+        let mut it = fields.splitn(3, '|');
         let build: u32 = it.next()?.parse().ok()?;
         let size: u32 = it.next()?.parse().ok()?;
         let sha256 = parse_hex_n::<32>(it.next()?)?;
@@ -349,6 +360,120 @@ pub fn gate(build: u32, size: u32, running: u32, fresh_floor: u32, slot_size: u3
         return Err(Reject::BadSize);
     }
     Ok(())
+}
+
+
+// ---- #489: the HTTP/push `<image-url>.manifest` verdict ---------------------
+
+/// Why an HTTP-path `.manifest` body was refused. The body is what `ota_push.sh` writes:
+/// line 1 = M exactly as signed (`build|size|sha256hex[|target]`), line 2 = 128 hex chars of ed25519
+/// signature over M's bytes. Verified BEFORE any field of M is trusted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManifestReject {
+    NotUtf8,
+    Empty,
+    MissingSignature,
+    SignatureNotHex128,
+    SignatureNotHex,
+    BadSignature,
+    /// Signature held but M is not the fleet shape (field count, number, digest length, size cap),
+    /// or the body has lines after the signature.
+    Malformed,
+    /// #610: signature and shape held, but M names a different target than this build.
+    WrongTarget,
+}
+
+impl ManifestReject {
+    /// The terminal-error string for the firmware's log. Every one keeps the `refused:` PREFIX:
+    /// `net_task` classifies terminal (never-retried) errors by `e.starts_with("refused:")`.
+    pub fn refusal(&self) -> &'static str {
+        match self {
+            ManifestReject::NotUtf8 => "refused: manifest not utf-8",
+            ManifestReject::Empty => "refused: manifest empty",
+            ManifestReject::MissingSignature => "refused: manifest missing signature",
+            ManifestReject::SignatureNotHex128 => "refused: manifest signature not 128 hex chars",
+            ManifestReject::SignatureNotHex => "refused: manifest signature not hex",
+            ManifestReject::BadSignature => "refused: manifest signature invalid",
+            ManifestReject::Malformed => "refused: manifest malformed",
+            ManifestReject::WrongTarget => "refused: manifest is for another target",
+        }
+    }
+}
+
+impl Reject {
+    /// Same `refused:` prefix contract as [`ManifestReject::refusal`], for the HTTP gate.
+    pub fn refusal(&self) -> &'static str {
+        match self {
+            Reject::NotNewer => "refused: signed manifest build <= running build",
+            Reject::BelowFloor => "refused: signed manifest build <= anti-rollback floor",
+            Reject::BadSize => "refused: signed size empty or larger than ota slot",
+        }
+    }
+}
+
+/// Parse + verify an HTTP-path `.manifest` body against `pubkey`. Fail-closed, panic-free:
+/// the signature is checked over M's exact (trimmed-line) bytes BEFORE a single field is parsed,
+/// then M must be `build|size|sha256hex`, optionally followed by `|target` (#610). A non-u32 number,
+/// a digest that is not 64 hex chars, a 5th field, an empty target or M over [`SIGNED_MSG_MAX`] is
+/// malformed; a target other than `my_target` is [`ManifestReject::WrongTarget`].
+pub fn parse_signed_manifest_body_with(
+    pubkey: &[u8; 32],
+    my_target: &str,
+    body: &[u8],
+) -> Result<Announce, ManifestReject> {
+    let text = core::str::from_utf8(body).map_err(|_| ManifestReject::NotUtf8)?;
+    let mut lines = text.lines();
+    let m = lines.next().ok_or(ManifestReject::Empty)?.trim();
+    if m.is_empty() {
+        return Err(ManifestReject::Empty);
+    }
+    let sig_hex = lines.next().ok_or(ManifestReject::MissingSignature)?.trim();
+    if sig_hex.len() != 128 {
+        return Err(ManifestReject::SignatureNotHex128);
+    }
+    let sig = parse_hex_n::<64>(sig_hex).ok_or(ManifestReject::SignatureNotHex)?;
+    if !verify_signature_with(pubkey, m.as_bytes(), &sig) {
+        return Err(ManifestReject::BadSignature);
+    }
+    // Only after the signature holds do the fields (or the rest of the body) mean anything.
+    if lines.any(|l| !l.trim().is_empty()) {
+        return Err(ManifestReject::Malformed);
+    }
+    // #610: an optional 4th field is the target id, split off so the three fleet fields keep one parser.
+    let (fields, target) = match m.match_indices('|').nth(2) {
+        Some((i, _)) => (&m[..i], Some(&m[i + 1..])),
+        None => (m, None),
+    };
+    let a = Announce::from_fields(fields, m.as_bytes(), &sig).ok_or(ManifestReject::Malformed)?;
+    match target {
+        // PHASE 1: an untargeted manifest is accepted, because that is what `ota_push.sh` still emits.
+        // Phase 2 makes the publisher emit the 4th field; phase 3 makes this arm a refusal.
+        None => Ok(a),
+        Some(t) if t.is_empty() || t.contains('|') => Err(ManifestReject::Malformed),
+        Some(t) if t == my_target => Ok(a),
+        Some(_) => Err(ManifestReject::WrongTarget),
+    }
+}
+
+/// [`parse_signed_manifest_body_with`] against the fleet root of trust, [`OTA_SIGNING_PUBKEY`].
+pub fn parse_signed_manifest_body(my_target: &str, body: &[u8]) -> Result<Announce, ManifestReject> {
+    parse_signed_manifest_body_with(&OTA_SIGNING_PUBKEY, my_target, body)
+}
+
+/// The HTTP path's pre-flash gate over an already-VERIFIED manifest: `build > running` (against
+/// the SIGNED build, so a forged announce cannot ride a stale-but-genuine manifest) and
+/// `0 < size <= slot_size`. `running` / `slot_size` are wider than the wire's u32: a value that
+/// does not fit fails closed (a running build above u32::MAX reads as "not newer"; a slot above
+/// u32::MAX is clamped, which can only make the size check stricter).
+pub fn http_gate(a: &Announce, running: u64, slot_size: u64) -> Result<(), Reject> {
+    let running = u32::try_from(running).unwrap_or(u32::MAX);
+    let slot = u32::try_from(slot_size).unwrap_or(u32::MAX);
+    gate(a.build, a.size, running, 0, slot)
+}
+
+/// The streamed image digest must BE the signed one before the otadata flip.
+pub fn digest_matches(a: &Announce, digest: &[u8; 32]) -> bool {
+    a.sha256 == *digest
 }
 
 // ---- sha-256 integrity ----------------------------------------------------

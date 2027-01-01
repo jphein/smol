@@ -31,7 +31,7 @@ configs and needs no HA config (see *MQTT discovery* below).
   color, card-mod optional for the VT323 pixel-font). Scopes to any view with `theme: smol`.
 - `www/luna-fonts/` — VT323 + IBM Plex Mono (SIL OFL, see `ATTRIBUTION.md`), loaded locally
   (no CDN) via `@font-face` in the theme so the dashboard is self-contained.
-- `dashboard/smol_{display,nodemgr,ota,topology}_card.yaml` — the modular source cards the
+- `dashboard/smol_{display,nodemgr,ota}_card.yaml` — the modular source cards the
   Control Room assembles; usable standalone if you'd rather compose your own view.
 
 ### `smol/display/batt` payload (LOCKED — the exact lines the firmware renders on the 72×40 OLED)
@@ -234,8 +234,10 @@ smol/<id>/config/default_screen   (retain: true, qos: 0)   payload: <AppKind>:<p
 (`sensor.smol_<id>_temp` / `_voltage` / `_status`) — one device `smol <id>` with
 structured child entities (#12, done). The earlier doubled
 `sensor.smol_<id>_<noun>_smol_<id>` entities were retired in the #12 HA cleanup: the
-firmware emits `object_id`, and the stale pre-`object_id` HA registry ids were renamed
-to the clean typed ids.
+firmware emitted `object_id`, and the stale pre-`object_id` HA registry ids were renamed
+to the clean typed ids. **`object_id` never pinned an entity_id** (measured on HA 2026.12.3, #322): a NEW
+id got the device-name-doubled form. The firmware now emits `default_entity_id`
+(`sensor.smol_<id>_<field>`), which does pin it; rows already in the registry keep their ids.
 
 ### Deploy (HELD for JP review — do NOT run yet)
 

@@ -1,0 +1,31 @@
+# Which smol node ids get telemetry sensors in ha/packages/smol_telemetry.yaml (#606).
+#
+# Columns: <id> <capability>...   capabilities:
+#   ota   sensor.smol_<id>_ota_progress + _ota_death   (topic smol/<id>/ota/progress)
+#   diag  smol/<id>/diag MAC mirrors + sensor.smol_<id>_mac_health
+#
+# `fleet:` lines name the live fleet (2026-12-24, same rule as ha/dashboard/build_control_room.py
+# discover_fleet()): every id there MUST appear below with at least `diag`, or
+# tools/test_telemetry_package.sh fails. A joining node is ONE line here, then
+# `tools/build_telemetry_package.py` and commit the regenerated package.
+#
+# WHAT EACH NODE CAN PUBLISH, from the firmware (not assumed):
+#   diag  every board's DIAG record reaches smol/<id>/diag: clock tiers (id 5 self, 8/50/51 via
+#         the crown's diag cache, rust/clock/src/net/wifi.rs `smol/{}/diag`), s3-cyd id 162
+#         (targets/s3-cyd/PARITY.md: retained smol/162/diag) and c6-watch id 236
+#         (targets/c6-watch/src/net/smol_mesh.rs: the gateway caches and republishes it).
+#   ota   the ONLY publisher of smol/<id>/ota/progress is rust/clock's publish_ota_progress
+#         (self-OTA, and the crown's relay-fetch for a leaf). The GUI flavors s3-cyd (162) and
+#         c6-watch (236) neither contain that publisher nor receive mesh OTA (s3-cyd PARITY.md
+#         #495/#518: "mesh-OTA receive on the GUI flavors is UNSUPPORTED BY CONSTRUCTION"; they
+#         self-fetch over WiFi). So 162 and 236 get no ota sensors: nothing would ever feed them.
+#   mac   mo=/mf=/mfk= keys come from the clock tiers' #190 counters. The watch-derived boards
+#         vendor append_group_mac and never call it, so 162 and 236 read 'unknown' -> `pending`
+#         (the designed degrade-safe state), not a wrong value.
+fleet: 8 50 51 162 236
+5    ota
+8    ota diag
+50   ota diag
+51   ota diag
+162  diag
+236  diag

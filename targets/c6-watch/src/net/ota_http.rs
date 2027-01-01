@@ -106,6 +106,17 @@ const LOG_STEP: u32 = 64 * 1024;
 /// First byte of every valid ESP-IDF app image.
 const ESP_IMAGE_MAGIC: u8 = 0xE9;
 
+/// #610: the target id a signed manifest may carry as its 4th field. One per board feature, named
+/// after the target; a build with no arm here does not compile. A manifest for another board is
+/// refused. The ids are `name` in `targets/*/target.toml`; `tools/check_ota_targets.py` holds the two
+/// together, and holds an id to the 9 characters the widest M leaves in `SIGNED_MSG_MAX`.
+#[cfg(feature = "board-waveshare-c6")]
+const OTA_TARGET: &str = "c6-watch";
+#[cfg(feature = "board-cyd-c5")]
+const OTA_TARGET: &str = "c5-cyd";
+#[cfg(feature = "board-esp32s3-cyd")]
+const OTA_TARGET: &str = "s3-cyd";
+
 /// Const decimal parser for [`BUILD_EPOCH`]: any non-digit (or empty) → 0,
 /// so a malformed `OTA_BUILD` degrades to "dev build", never a compile error.
 const fn parse_u64_or_zero(s: &str) -> u64 {
@@ -311,7 +322,7 @@ async fn run(
 
     // --- #489: signed manifest, verified BEFORE the first flash write ---------
     // The mesh path verifies ed25519 before trusting a byte; the HTTP path now
-    // does the same. `<image-url>.manifest` = M ("build|size|sha256hex") + sig.
+    // does the same. `<image-url>.manifest` = M ("build|size|sha256hex[|target]") + sig.
     // BUILD_EPOCH monotonicity re-checked against the SIGNED build id, so a
     // forged announce cannot ride a stale-but-genuine manifest downgrade.
     let manifest = {
@@ -319,18 +330,16 @@ async fn run(
         murl.push_str(".manifest");
         println!("[OTA] GET {murl} (signed manifest)");
         let body = http_get_small(stack, &murl, 512).await?;
-        parse_manifest(&body)?
+        // The verdict (signature BEFORE any field, shape, newer-than-running, size vs slot)
+        // is ota_proto's, host-tested in crates/ota-proto/tests/manifest.rs.
+        let m = ota_proto::parse_signed_manifest_body(OTA_TARGET, &body).map_err(|e| e.refusal())?;
+        ota_proto::http_gate(&m, BUILD_EPOCH, slot_size).map_err(|e| e.refusal())?;
+        m
     };
-    if manifest.build <= BUILD_EPOCH {
-        return Err("refused: signed manifest build <= running build");
-    }
     println!(
         "[OTA] manifest verified (ed25519 ok): build {} size {}",
         manifest.build, manifest.size
     );
-    if manifest.size == 0 || manifest.size > slot_size {
-        return Err("refused: signed size empty or larger than ota slot");
-    }
 
     // --- HTTP GET ------------------------------------------------------------
     let (addr, port, host, path) = parse_url(url)?;
@@ -415,7 +424,7 @@ async fn run(
             break 'net Err("refused: image larger than ota slot");
         }
         // #489: the body must be byte-for-byte the signed object.
-        if content_len != manifest.size {
+        if content_len != u64::from(manifest.size) {
             break 'net Err("refused: image size != signed manifest size");
         }
         println!("[OTA] image size {content_len} bytes");
@@ -483,7 +492,8 @@ async fn run(
     // mismatch against a VALID signature means the image on the host is not
     // the image that was signed.
     let digest = hasher.finalize();
-    if digest[..] != manifest.sha256[..] {
+    let digest: [u8; 32] = digest.into();
+    if !ota_proto::digest_matches(&manifest, &digest) {
         return Err("refused: image sha256 != signed manifest");
     }
     println!("[OTA] image digest matches signed manifest");
@@ -610,59 +620,6 @@ async fn http_get_small(
     };
     socket.abort();
     result
-}
-
-/// Signed OTA manifest (#489): the fleet's trust shape on the HTTP path.
-///
-/// Served by the deploy host at `<image-url>.manifest` as two lines:
-/// line 1 = M exactly as signed (`build|size|sha256hex`), line 2 = the
-/// 128-hex-char ed25519 signature over M. The signature — not the transport,
-/// not the broker ACL — is the trust: `verify_signature_with` against the
-/// fleet public key, RFC 8032 strict, fail-closed.
-pub struct SignedManifest {
-    pub build: u64,
-    pub size: u64,
-    pub sha256: [u8; 32],
-}
-
-/// Parse + verify a `.manifest` body. Any malformation or a bad signature is
-/// a refusal, never a panic.
-fn parse_manifest(body: &[u8]) -> Result<SignedManifest, &'static str> {
-    let text = core::str::from_utf8(body).map_err(|_| "refused: manifest not utf-8")?;
-    let mut lines = text.lines();
-    let m = lines.next().ok_or("refused: manifest empty")?.trim();
-    let sig_hex = lines.next().ok_or("refused: manifest missing signature")?.trim();
-    let mut sig = [0u8; 64];
-    if sig_hex.len() != 128 {
-        return Err("refused: manifest signature not 128 hex chars");
-    }
-    for (i, byte) in sig.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&sig_hex[i * 2..i * 2 + 2], 16)
-            .map_err(|_| "refused: manifest signature not hex")?;
-    }
-    if !ota_proto::verify_signature_with(&ota_proto::OTA_SIGNING_PUBKEY, m.as_bytes(), &sig) {
-        return Err("refused: manifest signature invalid");
-    }
-    // Only after the signature holds do the fields mean anything.
-    let mut it = m.split('|');
-    let build = it
-        .next()
-        .and_then(|v| v.parse::<u64>().ok())
-        .ok_or("refused: manifest build unparsable")?;
-    let size = it
-        .next()
-        .and_then(|v| v.parse::<u64>().ok())
-        .ok_or("refused: manifest size unparsable")?;
-    let sha_hex = it.next().ok_or("refused: manifest sha missing")?;
-    if sha_hex.len() != 64 {
-        return Err("refused: manifest sha not 64 hex chars");
-    }
-    let mut sha256 = [0u8; 32];
-    for (i, byte) in sha256.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&sha_hex[i * 2..i * 2 + 2], 16)
-            .map_err(|_| "refused: manifest sha not hex")?;
-    }
-    Ok(SignedManifest { build, size, sha256 })
 }
 
 fn parse_url(url: &str) -> Result<(Ipv4Address, u16, &str, &str), &'static str> {
