@@ -138,6 +138,9 @@ The id is the `name` in `target.toml`.
 
 - **Off by default.** A watch built before #617 may refuse a manifest with a 4th field. Use it once every
   watch on the topic runs #617 or later.
+- **It protects only the manifests made with it.** Until phase 3 of #610, every board still accepts a manifest
+  without the 4th field. So a newer signed manifest for another board, made without the flag, still passes the
+  watch's manifest check.
 - **HTTP only.** Over mesh the manifest keeps its three fields: the relaying board reads a 4th field there as
   the fleet's 32-hex `SMLT` descriptor, not as a name.
 - **Not proven on a board yet.** #610 has the list of checks.
