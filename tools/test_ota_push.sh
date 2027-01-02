@@ -125,6 +125,10 @@ MANIFEST='name = "c6|watch"\n' push bindbar --bind-target
 refused "--bind-target refuses an id with a bar in it"
 MANIFEST='name = "c6-watch-x"\n' push bindlong --bind-target
 refused "--bind-target refuses an id of 10 characters, over what the watch accepts"
+MANIFEST='name = "c6-watch"\nname = "c5-cyd"\n' push bindtwo --bind-target
+refused "--bind-target refuses two names before the first table: the id would hold a newline"
+MANIFEST='name = "c6|watch"\nname = "c6-watch"\n' push bindmixed --bind-target
+refused "--bind-target refuses a second name even when only one of them is usable"
 
 push features --features story
 if [ $rc = 0 ] && [ "$(cat "$W/fambuild.args" 2>/dev/null)" = "build --release --bin esp32c6-watch --features story" ]; then
