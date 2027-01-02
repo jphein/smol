@@ -16,6 +16,11 @@
 #                                      # (OTA_BUILD=0 accepts ANY announce and
 #                                      # zero-touch replaces your build — #55).
 #                                      # (combines with --target)
+#   tools/ota_push.sh --bind-target    # sign this board's id into the manifest
+#                                      # (4th field, #610), so no other board
+#                                      # accepts it. Off by default: a watch
+#                                      # built before phase 1 (#617) may refuse
+#                                      # it. Full pushes only.
 #   tools/ota_push.sh --url <url>      # OVERRIDE the announced OTA_URL for this
 #                                      # push. The config's OTA_URL host is a
 #                                      # PER-SEAT reachability bet: the S3-CYD
@@ -75,12 +80,13 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# --- args: --announce-only, --clear, --target <sigil> ------------------------
+# --- args: --announce-only, --clear, --target <sigil>, --bind-target ---------
 ANNOUNCE_ONLY=0
 CLEAR=0
 FEATURES="${FEATURES:-}"
 TARGET=""
 OTA_URL_OVERRIDE=""
+BIND_TARGET=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --announce-only) ANNOUNCE_ONLY=1 ;;
@@ -89,6 +95,7 @@ while [ $# -gt 0 ]; do
             [ -n "$FEATURES" ] || { echo "ota_push: --features needs a value" >&2; exit 2; }
             shift ;;
         --clear) CLEAR=1 ;;
+        --bind-target) BIND_TARGET=1 ;;
         --target)
             TARGET="${2:-}"
             [ -n "$TARGET" ] || { echo "ota_push: --target needs a sigil (e.g. eldritch-lantern)" >&2; exit 2; }
@@ -101,6 +108,16 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# #610: the board's id, from the `name` at the top of this target's target.toml. The firmware's own id
+# (OTA_TARGET, src/net/ota_http.rs) is held to the same line by tools/check_ota_targets.py. Checked
+# before the build: a wrong id makes every watch refuse the update.
+TARGET_ID=""
+if [ "$BIND_TARGET" = 1 ]; then
+    [ "$ANNOUNCE_ONLY$CLEAR" = 00 ] || { echo "ota_push: --bind-target needs a full push: --announce-only and --clear sign nothing" >&2; exit 2; }
+    TARGET_ID="$(sed -n '/^\[/q; s/^name = "\([a-z0-9-]\{1,9\}\)"$/\1/p' "$ROOT/target.toml" 2>/dev/null)" || TARGET_ID=""
+    [ -n "$TARGET_ID" ] || { echo "ota_push: --bind-target found no usable name (1 to 9 of a-z, 0-9, -) in $ROOT/target.toml" >&2; exit 2; }
+fi
 
 # Per-seat OTA_URL override (#s3-cyd VLAN8 firewall trap): the config's OTA_URL
 # is only reachable from the seat it was written for. Announce a URL the TARGET
@@ -234,13 +251,14 @@ else
 
     # 4b. #489: SIGNED MANIFEST beside the image. The firmware fetches
     # `<image-url>.manifest` and ed25519-verifies M = "build|size|sha256hex"
-    # (the fleet's exact manifest shape and key) BEFORE its first flash write;
+    # (the fleet's exact manifest shape and key; "|<target id>" after it with
+    # --bind-target, #610) BEFORE its first flash write;
     # a push without this file is REFUSED by the watch. Signing mirrors smol's
     # tools/ota_publish.sh: key from Vaultwarden, /dev/shm temp, shredded.
     SIGNING_KEY_ITEM="${WATCH_OTA_SIGNING_KEY_ITEM:-smol-ota-signing-ed25519}"
     SIZE=$(stat -c%s "$TMP/watch.bin")
     SHA=$(sha256sum "$TMP/watch.bin" | cut -d' ' -f1)
-    M="${EPOCH}|${SIZE}|${SHA}"
+    M="${EPOCH}|${SIZE}|${SHA}${TARGET_ID:+|$TARGET_ID}"
     _msgf="$(mktemp)"
     # RAM only, and mktemp makes it 0600 before a key byte is written. No fallback: $TMPDIR can be a disk
     # or a synced tree, where a shredded key may live on.

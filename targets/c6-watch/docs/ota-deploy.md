@@ -130,6 +130,18 @@ Current fleet: `eldritch-lantern` (98:A3:16:A7:2F:E4) and `mythic-throne`
 (98:A3:16:A5:A7:F8). A watch's sigil is on its System page and in the
 `[SIGIL]` boot log line.
 
+## Binding an update to this board (#610)
+
+`tools/ota_push.sh --bind-target` signs the board's id into the manifest as a 4th field:
+`build|size|sha256hex|c6-watch`. A board with another id refuses it, even though the signature is good.
+The id is the `name` in `target.toml`.
+
+- **Off by default.** A watch built before #617 may refuse a manifest with a 4th field. Use it once every
+  watch on the topic runs #617 or later.
+- **HTTP only.** Over mesh the manifest keeps its three fields: the relaying board reads a 4th field there as
+  the fleet's 32-hex `SMLT` descriptor, not as a name.
+- **Not proven on a board yet.** #610 has the list of checks.
+
 ## Partition layout v2 (#50, 2026-07-25)
 
 Slots grew 4MB → **6MB** (ota_0 @0x10000, ota_1 @0x610000, config @0xC10000).
