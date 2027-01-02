@@ -115,8 +115,10 @@ done
 TARGET_ID=""
 if [ "$BIND_TARGET" = 1 ]; then
     [ "$ANNOUNCE_ONLY$CLEAR" = 00 ] || { echo "ota_push: --bind-target needs a full push: --announce-only and --clear sign nothing" >&2; exit 2; }
-    TARGET_ID="$(sed -n '/^\[/q; s/^name = "\([a-z0-9-]\{1,9\}\)"$/\1/p' "$ROOT/target.toml" 2>/dev/null)" || TARGET_ID=""
-    [ -n "$TARGET_ID" ] || { echo "ota_push: --bind-target found no usable name (1 to 9 of a-z, 0-9, -) in $ROOT/target.toml" >&2; exit 2; }
+    # Every name line before the first table, matched as one string: a second one is refused, never signed.
+    NAMES="$(sed -n '/^\[/q; /^[[:space:]]*name[[:space:]]*=/p' "$ROOT/target.toml" 2>/dev/null)" || NAMES=""
+    if [[ "$NAMES" =~ ^name\ =\ \"([a-z0-9-]{1,9})\"$ ]]; then TARGET_ID="${BASH_REMATCH[1]}"; fi
+    [ -n "$TARGET_ID" ] || { echo "ota_push: --bind-target needs exactly one usable name (1 to 9 of a-z, 0-9, -) at the top of $ROOT/target.toml" >&2; exit 2; }
 fi
 
 # Per-seat OTA_URL override (#s3-cyd VLAN8 firewall trap): the config's OTA_URL
